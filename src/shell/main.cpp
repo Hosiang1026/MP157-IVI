@@ -269,6 +269,8 @@ int main(int argc, char *argv[])
     FileBrowser files(&media);
     GpsSource gps;
     weather.setGpsSource(&gps);
+    mapTiles.setGpsSource(&gps);
+    nav.setGpsSource(&gps);
     AppCatalog catalog;
     WallpaperStore wallpapers;
     CarPlaySession carPlay;

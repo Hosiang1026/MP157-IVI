@@ -10,7 +10,6 @@ Item {
     property string page: "playlists"
     property int playlistIndex: 0
     property string query: ""
-    property bool showLyrics: false
     property string streamQuery: ""
 
     readonly property int miniH: 80
@@ -129,7 +128,6 @@ Item {
         applyPlaylistQueue()
         MediaSession.playInQueue(trackIndex)
         page = "player"
-        showLyrics = false
     }
 
     function goBack() {
@@ -593,19 +591,6 @@ Item {
                     }
                     onClicked: root.goBack()
                 }
-                Item { width: parent.width - 140; height: 1 }
-                IosPressable {
-                    width: 64
-                    height: 40
-                    anchors.verticalCenter: parent.verticalCenter
-                    Text {
-                        anchors.centerIn: parent
-                        text: root.showLyrics ? "封面" : "歌词"
-                        color: SystemState.tint
-                        font.pixelSize: 15
-                    }
-                    onClicked: root.showLyrics = !root.showLyrics
-                }
             }
 
             Item {
@@ -617,70 +602,113 @@ Item {
                 anchors.topMargin: 4
 
                 Item {
-                    anchors.fill: parent
-                    visible: !root.showLyrics
-                    readonly property int coverSize: Math.max(
-                        96,
-                        Math.min(180, Math.floor(Math.min(width * 0.42, height - 200)))
-                    )
+                    id: playerMain
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.top: parent.top
+                    anchors.bottom: playerControls.top
+                    anchors.bottomMargin: 8
 
-                    Rectangle {
-                        id: coverArt
-                        anchors.horizontalCenter: parent.horizontalCenter
-                        anchors.top: parent.top
-                        anchors.topMargin: 2
-                        width: parent.coverSize
-                        height: parent.coverSize
-                        radius: 12
-                        color: MediaSession.coverColor
-                        IosIcon {
-                            anchors.centerIn: parent
-                            width: Math.round(parent.width * 0.28)
-                            height: Math.round(parent.width * 0.28)
-                            name: MediaSession.playing ? "pause" : "play"
-                            ink: "#FFFFFF"
-                        }
-                        IosPressable {
-                            anchors.fill: parent
-                            onClicked: root.showLyrics = true
-                        }
-                    }
-
-                    Column {
-                        id: metaCol
+                    Item {
+                        id: coverSide
                         anchors.left: parent.left
-                        anchors.right: parent.right
-                        anchors.top: coverArt.bottom
-                        anchors.topMargin: 10
-                        spacing: 2
-                        Text {
+                        anchors.top: parent.top
+                        anchors.bottom: parent.bottom
+                        width: Math.round(parent.width * 0.42)
+                        readonly property int coverSize: Math.max(
+                            96,
+                            Math.min(220, Math.floor(Math.min(width - 24, height - 72)))
+                        )
+
+                        Rectangle {
+                            id: coverArt
                             anchors.horizontalCenter: parent.horizontalCenter
-                            width: parent.width
-                            horizontalAlignment: Text.AlignHCenter
-                            elide: Text.ElideRight
-                            text: MediaSession.title
-                            color: SystemState.ink
-                            font.pixelSize: 20
-                            font.bold: true
+                            anchors.verticalCenter: parent.verticalCenter
+                            anchors.verticalCenterOffset: -28
+                            width: coverSide.coverSize
+                            height: coverSide.coverSize
+                            radius: 12
+                            color: MediaSession.coverColor
+                            IosIcon {
+                                anchors.centerIn: parent
+                                width: Math.round(parent.width * 0.28)
+                                height: Math.round(parent.width * 0.28)
+                                name: MediaSession.playing ? "pause" : "play"
+                                ink: "#FFFFFF"
+                            }
                         }
-                        Text {
-                            anchors.horizontalCenter: parent.horizontalCenter
-                            width: parent.width
-                            horizontalAlignment: Text.AlignHCenter
-                            elide: Text.ElideRight
-                            text: MediaSession.artist
-                            color: SystemState.secondary
-                            font.pixelSize: 13
+
+                        Column {
+                            anchors.left: parent.left
+                            anchors.right: parent.right
+                            anchors.top: coverArt.bottom
+                            anchors.topMargin: 12
+                            anchors.leftMargin: 12
+                            anchors.rightMargin: 12
+                            spacing: 2
+                            Text {
+                                width: parent.width
+                                horizontalAlignment: Text.AlignHCenter
+                                elide: Text.ElideRight
+                                text: MediaSession.title
+                                color: SystemState.ink
+                                font.pixelSize: 18
+                                font.bold: true
+                            }
+                            Text {
+                                width: parent.width
+                                horizontalAlignment: Text.AlignHCenter
+                                elide: Text.ElideRight
+                                text: MediaSession.artist
+                                color: SystemState.secondary
+                                font.pixelSize: 13
+                            }
                         }
                     }
+
+                    ListView {
+                        id: lyricView
+                        anchors.left: coverSide.right
+                        anchors.right: parent.right
+                        anchors.top: parent.top
+                        anchors.bottom: parent.bottom
+                        anchors.leftMargin: 8
+                        anchors.rightMargin: 16
+                        clip: true
+                        spacing: 14
+                        model: root.lyricLines
+                        preferredHighlightBegin: height / 2 - 20
+                        preferredHighlightEnd: height / 2 + 20
+                        highlightRangeMode: ListView.StrictlyEnforceRange
+                        currentIndex: root.lyricIndex
+                        highlightMoveDuration: 220
+                        delegate: Text {
+                            required property string modelData
+                            required property int index
+                            width: lyricView.width
+                            horizontalAlignment: Text.AlignHCenter
+                            text: modelData
+                            color: index === root.lyricIndex ? SystemState.ink : SystemState.secondary
+                            font.pixelSize: index === root.lyricIndex ? 20 : 15
+                            font.bold: index === root.lyricIndex
+                            opacity: index === root.lyricIndex ? 1.0 : 0.45
+                        }
+                    }
+                }
+
+                Column {
+                    id: playerControls
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.bottom: parent.bottom
+                    anchors.leftMargin: 16
+                    anchors.rightMargin: 16
+                    anchors.bottomMargin: 2
+                    spacing: 6
 
                     Column {
                         id: seekCol
-                        anchors.left: parent.left
-                        anchors.right: parent.right
-                        anchors.bottom: transportRow.top
-                        anchors.bottomMargin: 6
-                        width: Math.min(parent.width, 420)
+                        width: Math.min(parent.width, 480)
                         anchors.horizontalCenter: parent.horizontalCenter
                         spacing: 2
                         Slider {
@@ -728,8 +756,6 @@ Item {
                     Row {
                         id: transportRow
                         anchors.horizontalCenter: parent.horizontalCenter
-                        anchors.bottom: parent.bottom
-                        anchors.bottomMargin: 2
                         spacing: 22
 
                         IosPressable {
@@ -789,37 +815,6 @@ Item {
                             onClicked: MediaSession.next()
                         }
                         Item { width: 40; height: 40 }
-                    }
-                }
-
-                ListView {
-                    id: lyricView
-                    anchors.fill: parent
-                    anchors.leftMargin: 24
-                    anchors.rightMargin: 24
-                    visible: root.showLyrics
-                    clip: true
-                    spacing: 14
-                    model: root.lyricLines
-                    preferredHighlightBegin: height / 2 - 20
-                    preferredHighlightEnd: height / 2 + 20
-                    highlightRangeMode: ListView.StrictlyEnforceRange
-                    currentIndex: root.lyricIndex
-                    highlightMoveDuration: 220
-                    delegate: Text {
-                        required property string modelData
-                        required property int index
-                        width: lyricView.width
-                        horizontalAlignment: Text.AlignHCenter
-                        text: modelData
-                        color: index === root.lyricIndex ? SystemState.ink : SystemState.secondary
-                        font.pixelSize: index === root.lyricIndex ? 22 : 16
-                        font.bold: index === root.lyricIndex
-                        opacity: index === root.lyricIndex ? 1.0 : 0.45
-                    }
-                    IosPressable {
-                        anchors.fill: parent
-                        onClicked: root.showLyrics = false
                     }
                 }
             }
@@ -1273,10 +1268,7 @@ Item {
             anchors.top: parent.top
             anchors.bottom: parent.bottom
             width: parent.width - 130
-            onClicked: {
-                root.page = "player"
-                root.showLyrics = false
-            }
+            onClicked: root.page = "player"
         }
     }
 

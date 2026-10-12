@@ -64,8 +64,8 @@ STM32MP157 车机 UI 原型（Qt 6.8，1024×600）。桌面 Shell + 可安装 Q
 - `UpdateService`：拉更新 manifest → 下载 tar.gz → SHA256 校验 → 解压合并 → 退出并由脚本重启；地址 `update/manifestUrl` 或 `IVI_UPDATE_MANIFEST`
 - `WeatherService`：IP/GPS 定位→Open-Meteo forecast/warnings/geocoding；WMO→kind；出行态；多城；`weather-cache.json`；preview 不持久化
 - `GpsSource`：demo 位或串口 NMEA；供天气/CarPlay；设置页开关
-- `MapTiles`：TileServer GL（`IVI_TILE_URL`，默认 :1999）探测，回退 `maps/tiles`；pan/zoom/搜索/目的地
-- `NavSession`：演示引导 / CarPlay `applyRemote`（文案/转向/`distanceM`/限速）；驱动 `ClusterNav` 与车辆仪表
+- `MapTiles`：TileServer（`IVI_NAS_HOST` / `IVI_TILE_URL`）探测，回退 `maps/tiles`；Photon/Open-Meteo 搜索；GPS 车标
+- `NavSession`：OSRM 路线+偏航重算（静止不请求）/ 演示引导 / CarPlay `applyRemote`；驱动 `ClusterNav` 与车辆仪表
 - `MediaSession`：扫描 WAV；Win waveOut / Linux ALSA（可选）；队列与 playMode 持久化；可接蓝牙音源名
 - `BluetoothMediaHub`：设备列表/选中/配对；`phoneConnected`；驱动 `MediaSession` 蓝牙源
 - `BluetoothAncsClient` / `BluetoothMapClient`：连手机后推送通知/短信到 `NotificationSession`
@@ -98,9 +98,9 @@ STM32MP157 车机 UI 原型（Qt 6.8，1024×600）。桌面 Shell + 可安装 Q
 - Shader wx 1–24；设置 preview 含 night 等芯片
 
 **地图脚本与资源**
-- `start-tileserver.ps1` / `stop-tileserver.ps1`：WSL Docker `maptiler/tileserver-gl`，宿主 1999，容器 `ivi-tileserver`
-- `mbtiles-to-xyz.py`、`gen-map-tiles.py`、`inspect-mbtiles.py`
-- 默认示例 `.mbtiles`（杭州包）+ `assets/maps/tiles/` 回退 PNG
+- NAS：TileServer `:8080` + OSRM `:5000` + Photon `:2322`（见「地图导航」）；车机 `IVI_NAS_HOST`
+- `start-tileserver.ps1` / `stop-tileserver.ps1`：本机 WSL 演示 TileServer，宿主 1999
+- `mbtiles-to-xyz.py`、`gen-map-tiles.py`、`inspect-mbtiles.py`；`assets/maps/tiles/` 回退 PNG
 
 **版本与 OTA**
 - 根目录 `version.json`（`version`/`channel`）；POST_BUILD / install / `pack-mp157.sh` 一并打包
@@ -183,7 +183,7 @@ CameraService（apps/dashcam + 倒车）
   采集/演示画面 → 可选录 AVI；倒车 holder 由 VehicleState 档位触发
 
 MapTiles / NavSession（apps/map + ClusterNav + vehicle）
-  TileServer GL XYZ 优先，失败回退 maps/tiles；导航步骤或 CarPlay applyRemote
+  NAS TileServer XYZ → Photon 搜点 → OSRM 规划；静止不打 OSRM；失败回退本地瓦片/演示步骤；CarPlay applyRemote
 ```
 
 ## 目录
@@ -226,7 +226,7 @@ MapTiles / NavSession（apps/map + ClusterNav + vehicle）
 | `weather` | 天气 | 实况 / 小时 / 城市搜索（`WeatherService`） |
 | `music` | 音乐 | 本地 WAV + 蓝牙 + Subsonic/Jellyfin（`MediaSession` / `StreamSession`） |
 | `video` | 视频 | `VideoScreen` 演示 AVI |
-| `map` | 地图 | TileServer/本地瓦片 + 标点 + 联网搜索 |
+| `map` | 地图 | NAS 瓦片 + Photon/OSRM 导航 + GPS 跟随 |
 | `phone` | 电话 | `CallSession` + 蓝牙手机绑定 |
 | `vehicle` | 车辆 | `VehicleState`（R 档倒车/雷达 + 导航仪表指引） |
 | `settings` | 设置 | 主题 / 亮度 / 壁纸 / GPS / 通知 / 天气调试 / **应用更新** |
@@ -319,12 +319,104 @@ cmake --build build --config Debug --target ivi-shell
 
 ---
 
-## 地图与 TileServer GL
+## 地图导航（NAS + 车机）
 
-`MapTiles`：优先 TileServer GL，不可达回退 `maps/tiles/{z}/{x}/{y}.png`。搜索走 Open-Meteo；`NavSession` 仍为假引导文案。
+架构：**重服务跑 NAS（Docker）**，车机只渲染瓦片 / 调 API / 读 GPS。无 MapLibre Native，沿用 Qt `MapTiles` XYZ。
 
-**依赖**  
-WSL2 + Docker；镜像 `maptiler/tileserver-gl:latest`；仓库根 `.mbtiles`（默认 `osm-2020-02-10-v3.11_china_hangzhou.mbtiles`）。更大区域用 [MapTiler Data](https://data.maptiler.com/downloads/) Custom；国内商用需合规底图。
+| 车机能力 | 来源 |
+| --- | --- |
+| 底图 | NAS TileServer-GL（失败回退 `maps/tiles`） |
+| 中文搜地点 | NAS Photon（失败回退 Open-Meteo） |
+| 路线 / 偏航重算 | NAS OSRM；引导距离本地算 |
+| GPS 跟随 | `GpsSource` |
+| 静止省资源 | 车速 <1km/h 且位移 <5m：**不请求** OSRM；偏航且移动才重规划 |
+| 语音 | 可选 `IVI_TTS_CMD`（`%text%` 占位）；未配置则只显示文案 |
+
+开源路网**无**全国喷涂级车道线；勿按高德车道级预期。
+
+### NAS 部署（手动）
+
+目录示例（路径可自定，下文用绝对路径）：
+
+```
+/volume1/nas-map/
+ ├─ map/          # *.mbtiles + 可选 config.json / style
+ ├─ osrm/         # 预处理后的 *.osrm*
+ └─ photon/       # Photon 索引数据
+```
+
+先备数据：
+
+1. **瓦片**：全国/区域 `.mbtiles` 放进 `map/`；风格名以 TileServer 页面为准（默认示例用 `basic-preview`）。
+2. **OSRM**：用 OSM PBF 跑 `osrm-extract` → `osrm-partition` → `osrm-customize`，产物放进 `osrm/`，下面 `--algorithm mld` 的文件名与之一致。
+3. **Photon**：放入已做好的 Photon 数据目录（空目录无法搜）。
+
+再分别 `docker run`：
+
+```bash
+# 1) 瓦片
+docker rm -f ivi-tileserver 2>/dev/null
+docker run -d --name ivi-tileserver --restart unless-stopped \
+  -p 8080:8080 \
+  -v /volume1/nas-map/map:/data \
+  maptiler/tileserver-gl
+
+# 2) 路线（文件名按实际改）
+docker rm -f ivi-osrm 2>/dev/null
+docker run -d --name ivi-osrm --restart unless-stopped \
+  -p 5000:5000 \
+  -v /volume1/nas-map/osrm:/data \
+  ghcr.io/project-osrm/osrm-backend \
+  osrm-routed --algorithm mld /data/china-latest.osrm
+
+# 3) 地址搜索
+docker rm -f ivi-photon 2>/dev/null
+docker run -d --name ivi-photon --restart unless-stopped \
+  -p 2322:2322 \
+  -v /volume1/nas-map/photon:/photon_data \
+  komoot/photon
+```
+
+停止：
+
+```bash
+docker rm -f ivi-tileserver ivi-osrm ivi-photon
+```
+
+NAS 对外：
+
+| 端口 | 用途 |
+| --- | --- |
+| `8080` | XYZ 瓦片 `http://<NAS>:8080/styles/<风格>/{z}/{x}/{y}.png` |
+| `5000` | OSRM `/route/v1/driving/...` |
+| `2322` | Photon `/api?q=...` |
+
+车机与 NAS 须同网可达。
+
+### 车机环境变量
+
+只需设 NAS 主机（或分别覆盖）：
+
+```bat
+set IVI_NAS_HOST=192.168.1.10
+```
+
+等价默认：
+
+| 变量 | 默认（有 `IVI_NAS_HOST` 时） |
+| --- | --- |
+| `IVI_TILE_URL` | `http://<NAS>:8080/styles/basic-preview/{z}/{x}/{y}.png` |
+| `IVI_OSRM_URL` | `http://<NAS>:5000` |
+| `IVI_PHOTON_URL` | `http://<NAS>:2322` |
+| `IVI_TTS_CMD` | 空；例：`piper --model zh.onnx --output_file -` 外再包一层播放（命令里用 `%text%`） |
+
+风格名若不是 `basic-preview`，请显式设 `IVI_TILE_URL`。
+
+未配 OSRM / 无目的地坐标时，`开始导航` 仍走本地演示步骤。
+
+### 本机 Windows 演示 TileServer（可选）
+
+WSL2 + Docker；仓库根 `.mbtiles`（默认杭州包）：
 
 ```powershell
 .\scripts\start-tileserver.ps1
@@ -341,14 +433,14 @@ WSL2 + Docker；镜像 `maptiler/tileserver-gl:latest`；仓库根 `.mbtiles`（
 set IVI_TILE_URL=http://127.0.0.1:1999/styles/basic-preview/{z}/{x}/{y}.png
 ```
 
-本地回退：
+本地回退 XYZ：
 
 ```bat
 python scripts\mbtiles-to-xyz.py osm-2020-02-10-v3.11_china_hangzhou.mbtiles -o assets\maps\tiles --clean --min-zoom 12 --max-zoom 14
 cmake --build build --config Debug --target ivi-shell
 ```
 
-板端不宜常驻 TileServer GL，宜预导出 XYZ 或授权 SDK。
+板端不跑 Docker；连 NAS 或预置 `maps/tiles`。
 
 ---
 
@@ -443,7 +535,7 @@ ivi-shell.exe
 | 定位与天气 | `GpsSource` demo/NMEA + Open-Meteo | 板端 GNSS；可选国内预警 API |
 | 板端蓝牙 / CarPlay | Windows 原型；Linux OpenSSL MFi | 板端 BlueZ；对接通话/媒体会话 |
 | Android Auto | Win AOAP 探测 | 完整会话/视频；板端 USB Host |
-| 导航 | 瓦片底图 + 搜索已有；`NavSession` 假步骤 | 地图 SDK / 真实路径规划 |
+| 导航 | NAS Tile/Photon/OSRM 已接；无车道级 | 合规底图 / 更好中文 POI / TTS |
 | 音频 | `AudioFocus` + 各源播放 | ducking、PipeWire/Pulse 策略 |
 | 镜像与交付 | 无 Yocto 层 | OpenSTLinux/Yocto recipe |
 | 稳定性 | Linux systemd 看门狗 | 崩溃重启、日志与压测 |
@@ -511,7 +603,7 @@ ivi-shell.exe
 
 | 模块 | 现状（假 / 演示） | 上板后 |
 | --- | --- | --- |
-| 导航 | `NavSession` 定时假步骤；`ClusterNav` / 车辆页仪表指引跟假数据；无路网规划 | 地图 SDK / 真实路径规划 + 引导距离/转向 |
+| 导航 | 有 NAS 时 OSRM 真路线；无 NAS 时演示步骤；`ClusterNav` 跟 `NavSession` | 板端 GNSS + TTS；POI 质量依赖 Photon 数据 |
 | 电话 | `CallSession` + `apps/phone` UI 模拟拨打/接听 | HFP / ofono / 蓝牙通话实链 |
 | 收音 | `RadioSession` 网络电台拉流，非 AM/FM | 硬件 Tuner 或保留网络电台并接天线方案 |
 | 车身联动 | `VehicleState` 本地模拟速度/档位/门锁/胎压等；R 档触发倒车 | SocketCAN / DBC；方向盘键、倒车灯/雷达实信号 |
@@ -524,7 +616,7 @@ ivi-shell.exe
 | 语音 | 无 | TTS/ASR（阶段 B） |
 | CarLife | 无 | 按需再接 |
 
-入口提示：`apps/androidauto`「演示投影」、车辆页切 **R**（倒车+雷达条）、地图「开始导航」（假引导 + 仪表条）。
+入口提示：`apps/androidauto`「演示投影」、车辆页切 **R**（倒车+雷达条）、地图搜点后「开始导航」（OSRM 或演示引导 + 仪表条）。
 
 ---
 
