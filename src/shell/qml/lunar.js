@@ -393,7 +393,20 @@ function heTuPairOf(idx) {
 }
 
 function cnNumOf(n) {
-    return ["零", "一", "二", "三", "四", "五", "六", "七", "八", "九", "十"][n] || String(n)
+    var dig = ["零", "一", "二", "三", "四", "五", "六", "七", "八", "九"]
+    n = Math.floor(Number(n))
+    if (n < 0)
+        return String(n)
+    if (n <= 10)
+        return ["零", "一", "二", "三", "四", "五", "六", "七", "八", "九", "十"][n]
+    if (n < 20)
+        return "十" + dig[n - 10]
+    if (n < 100) {
+        var t = Math.floor(n / 10)
+        var o = n % 10
+        return dig[t] + "十" + (o ? dig[o] : "")
+    }
+    return String(n)
 }
 
 function yinYangOf(date) {
@@ -438,7 +451,7 @@ function themeHeadline(id, date) {
         jl = _jingLuo[sc.index]
         return sc.name + _shengXiao[sc.index] + "  ·  " + jl.tip + jl.name
     case THEME_JIEQI:
-        return term.isToday ? ("今日交节  ·  " + term.name) : (term.name + "  ·  节气当令")
+        return "第" + cnNumOf(term.index + 1) + "节气  ·  " + term.name
     case THEME_QIMEN:
         star = _qiMen[themeActive(THEME_QIMEN, date)]
         return star.name + "值符  ·  " + star.tip
@@ -473,7 +486,7 @@ function themeSubline(id, date) {
         nxt = nextTermOf(date)
         if (term.isToday)
             return "交节之日  ·  " + lunarShortOf(date)
-        return "距" + nxt.name + "尚余  ·  " + daysUntilTerm(date, nxt) + "日"
+        return "距" + nxt.name + "尚余  ·  " + cnNumOf(daysUntilTerm(date, nxt)) + "日"
     case THEME_QIMEN:
         return "天盘值事  ·  " + lunarShortOf(date)
     case THEME_SIXIANG:
