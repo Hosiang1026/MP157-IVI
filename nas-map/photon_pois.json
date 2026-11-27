@@ -1,0 +1,17 @@
+[
+  {"name": "黄龙体育中心", "label": "黄龙体育中心 · 杭州", "lat": 30.2705, "lon": 120.1405, "alias": "huanglong"},
+  {"name": "西湖", "label": "西湖 · 杭州", "lat": 30.2420, "lon": 120.1480, "alias": "xihu westlake"},
+  {"name": "杭州东站", "label": "杭州东站 · 杭州", "lat": 30.2910, "lon": 120.2120, "alias": "dongzhan"},
+  {"name": "武林广场", "label": "武林广场 · 杭州", "lat": 30.2741, "lon": 120.1551, "alias": "wulin"},
+  {"name": "浙江大学紫金港", "label": "浙江大学紫金港 · 杭州", "lat": 30.3080, "lon": 120.0850, "alias": "zju"},
+  {"name": "西溪湿地", "label": "西溪湿地 · 杭州", "lat": 30.2740, "lon": 120.0630, "alias": "xixi"},
+  {"name": "钱江新城", "label": "钱江新城 · 杭州", "lat": 30.2400, "lon": 120.2100, "alias": "qianjiang"},
+  {"name": "河坊街", "label": "河坊街 · 杭州", "lat": 30.2425, "lon": 120.1700, "alias": "hefang"},
+  {"name": "灵隐寺", "label": "灵隐寺 · 杭州", "lat": 30.2428, "lon": 120.1010, "alias": "lingyin"},
+  {"name": "杭州火车站", "label": "杭州火车站 · 杭州", "lat": 30.2460, "lon": 120.1820, "alias": "chezhan"},
+  {"name": "当前位置演示点", "label": "当前位置演示点 · 杭州", "lat": 30.2630, "lon": 120.1425, "alias": "demo"},
+  {"name": "文三路地铁站", "label": "文三路地铁站 · 杭州", "lat": 30.2800, "lon": 120.1400, "alias": "wensan"},
+  {"name": "天目山路", "label": "天目山路 · 杭州", "lat": 30.2600, "lon": 120.1500, "alias": "tianmushan"},
+  {"name": "古翠路", "label": "古翠路 · 杭州", "lat": 30.2650, "lon": 120.1200, "alias": "gucui"},
+  {"name": "学院路", "label": "学院路 · 杭州", "lat": 30.2650, "lon": 120.1400, "alias": "xueyuan"}
+]

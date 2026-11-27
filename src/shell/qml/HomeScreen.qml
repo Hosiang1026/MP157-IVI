@@ -1,21 +1,23 @@
 import QtQuick
 import Ivi.Services 1.0
+import IviShell
 
 Item {
     id: root
     property Item glassSource
     signal openApp(string entry)
 
-    function refreshGlass() {
-        if (dockBar.visible)
-            dockBar.refresh()
-    }
+    function refreshGlass() { }
 
-    onXChanged: refreshGlass()
-    onYChanged: refreshGlass()
-    onWidthChanged: refreshGlass()
-    onHeightChanged: refreshGlass()
-    onVisibleChanged: if (visible) refreshGlass()
+    onVisibleChanged: {
+        if (visible) {
+            refreshGlass()
+            dragging = false
+            dragId = ""
+            dock.hot = false
+            pager.resetIdle()
+        }
+    }
 
     readonly property int columns: 5
     readonly property int rows: 3
@@ -24,33 +26,32 @@ Item {
     readonly property int gapY: 18
     readonly property int dockBottomMargin: 18
     readonly property int dockMax: 5
-    readonly property int slotW: flick.width > 0
-            ? Math.floor((flick.width - (columns - 1) * gapX) / columns) : 100
+    readonly property int slotW: pager.pageWidth > 0
+            ? Math.floor((pager.pageWidth - (columns - 1) * gapX) / columns) : 100
     readonly property int carPlayIconPx: 118
     readonly property int dockGap: 18
     readonly property int dockCellW: homeIconSize
     readonly property int dockBarPadV: Math.max(12, Math.round(carPlayIconPx * 0.1))
     readonly property int dockBarPadH: Math.max(22, Math.round(carPlayIconPx * 0.22))
     readonly property int gridReserveHome: carPlayIconPx + 10 + dockBarPadV * 2 + dockBottomMargin + 26
-    readonly property int gridReserveApps: dockBottomMargin + 22
-    readonly property int gridReserve: root.currentPage === 0 ? gridReserveHome : gridReserveApps
-    readonly property int slotH: flick.height > 0
-            ? Math.floor((flick.height - gridReserve - (rows - 1) * gapY) / rows) : 100
-    readonly property int slotHApps: flick.height > 0
-            ? Math.floor((flick.height - gridReserveApps - (rows - 1) * gapY) / rows) : 100
+    readonly property int gridReserve: dockBottomMargin + 22
+    readonly property int slotH: pager.pageHeight > 0
+            ? Math.floor((pager.pageHeight - gridReserve - (rows - 1) * gapY) / rows) : 100
     readonly property int gridW: columns * slotW + (columns - 1) * gapX
     readonly property int gridH: rows * slotH + (rows - 1) * gapY
-    readonly property int gridTop: Math.max(6, Math.floor((flick.height - gridReserve - gridH) / 2))
-    readonly property int homeIconSize: Math.min(carPlayIconPx, Math.min(Math.round(slotW * 0.78), Math.round(slotHApps * 0.78)))
+    readonly property int gridTop: Math.max(6, Math.floor((pager.pageHeight - gridReserveHome - gridH) / 2))
+    readonly property int homeIconSize: Math.min(carPlayIconPx, Math.min(Math.round(slotW * 0.78), Math.round(slotH * 0.78)))
     readonly property int homeLabelSize: Math.max(18, Math.round(homeIconSize * 0.155))
-    readonly property int dockBarH: homeIconSize + 8 + dockBarPadV * 2
     readonly property int appPages: Math.max(1, Math.ceil(AppCatalog.installed.count / perPage))
-    readonly property int pageCount: 1 + appPages
-    property int currentPage: 0
-    readonly property real pagePos: flick.width > 0 ? flick.contentX / flick.width : 0
+    readonly property int wallpaperPage: 1 + appPages
+    readonly property int pageCount: wallpaperPage + 1
+    property alias currentPage: pager.currentPage
+    readonly property alias pagePos: pager.pagePos
+    readonly property alias pageMoving: pager.pageMoving
+    property bool wallPickerOpen: false
+    property var wallPickList: []
     property bool dragging: false
     property bool dragFromDock: false
-    property bool dockHot: false
     property string dragId: ""
     property string dragLabel: ""
     property string dragColor: "#3A3A3C"
@@ -59,37 +60,20 @@ Item {
     property real dragY: 0
     property real lastEdgeFlip: 0
 
-    function goTo(page) {
-        page = Math.max(0, Math.min(root.pageCount - 1, page))
-        root.currentPage = page
-        flick.cancelFlick()
-        snap.to = page * flick.width
-        snap.start()
-    }
-
-    function dockContains(id) {
-        for (let i = 0; i < dockIcons.count; ++i) {
-            const item = dockIcons.itemAt(i)
-            if (item && item.appId === id)
-                return true
-        }
-        return false
-    }
+    function goTo(page, animated) { pager.goTo(page, animated) }
 
     function updateDrag(sx, sy) {
         const p = mapFromItem(null, sx, sy)
         dragX = p.x
         dragY = p.y
-        const d = dockBar.mapFromItem(null, sx, sy)
-        const hit = d.x >= -16 && d.y >= -24 && d.x <= dockBar.width + 16 && d.y <= dockBar.height + 24
-        const canDock = root.dragFromDock || root.dockContains(root.dragId) || dockIcons.count < root.dockMax
-        dockHot = hit && canDock
+        const canDock = root.dragFromDock || dock.containsApp(root.dragId) || dock.iconRepeater.count < root.dockMax
+        dock.hot = dock.containsPoint(sx, sy) && canDock
         const now = Date.now()
         if (now - root.lastEdgeFlip >= 450) {
-            if (p.x < 48 && root.currentPage > 0) {
+            if (p.x < 48) {
                 root.lastEdgeFlip = now
                 goTo(root.currentPage - 1)
-            } else if (p.x > root.width - 48 && root.currentPage < root.pageCount - 1) {
+            } else if (p.x > root.width - 48) {
                 root.lastEdgeFlip = now
                 goTo(root.currentPage + 1)
             }
@@ -121,14 +105,14 @@ Item {
 
     function finishDrag(sx, sy) {
         updateDrag(sx, sy)
-        const dockIndex = indexAt(dockIcons, sx, sy)
+        const dockIndex = dock.indexAt(sx, sy)
         const homeIndex = indexAt(homeIcons, sx, sy)
         if (dragFromDock) {
-            if (!dockHot)
+            if (!dock.hot)
                 AppCatalog.removeFromDock(dragId)
             else if (dockIndex >= 0)
                 AppCatalog.moveDock(dragId, dockIndex)
-        } else if (dockHot) {
+        } else if (dock.hot) {
             if (dockIndex >= 0)
                 AppCatalog.moveDock(dragId, dockIndex)
             else
@@ -138,42 +122,43 @@ Item {
         }
         dragging = false
         dragId = ""
-        dockHot = false
+        dock.hot = false
     }
 
-    Flickable {
-        id: flick
-        anchors.top: parent.top
-        anchors.left: parent.left
-        anchors.right: parent.right
-        anchors.bottom: parent.bottom
-        anchors.leftMargin: 32
-        anchors.rightMargin: 32
-        anchors.topMargin: 8
-        anchors.bottomMargin: 12
-        contentWidth: root.pageCount * width
-        contentHeight: height
-        flickableDirection: Flickable.HorizontalFlick
-        boundsBehavior: Flickable.StopAtBounds
-        clip: true
-        interactive: !root.dragging
+    readonly property real dockFade: {
+        if (root.dragging)
+            return 1
+        const p = root.pagePos
+        if (p <= 0.01)
+            return 1
+        if (p >= 0.06)
+            return 0
+        return 1 - (p - 0.01) / 0.05
+    }
+
+    DesktopPager {
+        id: pager
+        anchors.fill: parent
+        pageCount: root.pageCount
+        dragLocked: root.dragging
 
         Repeater {
             id: homeIcons
+            parent: pager.contentItem
             model: AppCatalog.installed
             delegate: AppIcon {
+                readonly property int pageIndex: 1 + Math.floor(index / root.perPage)
+                readonly property int cellIndex: index % root.perPage
                 width: root.slotW
                 height: root.slotH
+                visible: Math.abs(pageIndex - root.pagePos) < 1.05
                 x: {
-                    const page = 1 + Math.floor(index / root.perPage)
-                    const i = index % root.perPage
-                    const col = i % root.columns
-                    const ox = (flick.width - root.gridW) / 2
-                    return page * flick.width + ox + col * (root.slotW + root.gapX)
+                    const col = cellIndex % root.columns
+                    const ox = (pager.pageWidth - root.gridW) / 2
+                    return pageIndex * pager.pageWidth + ox + col * (root.slotW + root.gapX)
                 }
                 y: {
-                    const i = index % root.perPage
-                    const row = Math.floor(i / root.columns)
+                    const row = Math.floor(cellIndex / root.columns)
                     return root.gridTop + row * (root.slotH + root.gapY)
                 }
                 label: model.name
@@ -182,97 +167,67 @@ Item {
                 iconSource: model.icon
                 iconSize: root.homeIconSize
                 labelSize: root.homeLabelSize
+                lite: false
                 dimmed: root.dragging && !root.dragFromDock && root.dragId === model.appId
                 onClicked: root.openApp(model.entry)
-                onHoldDrag: function (sx, sy) { root.beginDrag(model.appId, model.name, model.color, model.icon, false, sx, sy) }
+                onHoldDrag: function (sx, sy) {
+                    root.beginDrag(model.appId, model.name, model.color, model.icon, false, sx, sy)
+                }
                 onHoldMove: function (sx, sy) { if (root.dragging) root.updateDrag(sx, sy) }
                 onHoldDrop: function (sx, sy) { root.finishDrag(sx, sy) }
             }
         }
 
-        onDragEnded: {
-            const origin = root.currentPage * width
-            const delta = contentX - origin
-            let page = root.currentPage
-            if (delta > 48 || horizontalVelocity > 250)
-                page += 1
-            else if (delta < -48 || horizontalVelocity < -250)
-                page -= 1
-            root.goTo(page)
-        }
-
-        NumberAnimation {
-            id: snap
-            target: flick
-            property: "contentX"
-            duration: 320
-            easing.type: Easing.OutQuint
+        WallpaperPage {
+            parent: pager.contentItem
+            x: root.wallpaperPage * pager.pageWidth
+            width: pager.pageWidth
+            height: pager.pageHeight
+            visible: Math.abs(root.wallpaperPage - root.pagePos) < 1.05
+            onRequestAdd: {
+                root.wallPickList = WallpaperStore.pickableImages()
+                root.wallPickerOpen = true
+            }
         }
     }
 
-    GlassPanel {
-        id: dockBar
+    HomeDock {
+        id: dock
         z: 2
-        visible: root.currentPage === 0 || root.dragging
         anchors.horizontalCenter: parent.horizontalCenter
         anchors.bottom: parent.bottom
         anchors.bottomMargin: root.dockBottomMargin
-        width: Math.max(120, dockRow.implicitWidth + root.dockBarPadH * 2)
-        height: root.dockBarH
-        radius: Math.max(16, Math.round(root.dockBarH * 0.18))
-        sourceItem: root.glassSource
-        fill: SystemState.dark ? "#A61C1C1E" : "#8CF2F2F7"
-        stroke: root.dockHot ? "#E6FFFFFF" : (SystemState.dark ? "#59FFFFFF" : "#99FFFFFF")
-        strokeWidth: root.dockHot ? 1.25 : (1 / Screen.devicePixelRatio)
-        blurAmount: 1.0
-        blurMax: 56
-        opacity: root.currentPage === 0 ? 1 : 0.94
-    }
-
-    Row {
-        id: dockRow
-        z: 2
-        visible: dockBar.visible
-        anchors.centerIn: dockBar
-        spacing: root.dockGap
-
-        Repeater {
-            id: dockIcons
-            model: AppCatalog.dock
-            delegate: AppIcon {
-                width: root.dockCellW
-                height: root.homeIconSize + 10
-                showLabel: false
-                iconSize: root.homeIconSize
-                labelSize: root.homeLabelSize
-                label: model.name
-                appId: model.appId
-                tileColor: model.color
-                iconSource: model.icon
-                dimmed: root.dragging && root.dragFromDock && root.dragId === model.appId
-                onClicked: root.openApp(model.entry)
-                onHoldDrag: function (sx, sy) { root.beginDrag(model.appId, model.name, model.color, model.icon, true, sx, sy) }
-                onHoldMove: function (sx, sy) { if (root.dragging) root.updateDrag(sx, sy) }
-                onHoldDrop: function (sx, sy) { root.finishDrag(sx, sy) }
-            }
+        fade: root.dockFade
+        iconSize: root.homeIconSize
+        labelSize: root.homeLabelSize
+        cellW: root.dockCellW
+        gap: root.dockGap
+        padH: root.dockBarPadH
+        padV: root.dockBarPadV
+        dragging: root.dragging
+        dragFromDock: root.dragFromDock
+        dragId: root.dragId
+        onOpenApp: function (entry) { root.openApp(entry) }
+        onHoldDrag: function (id, label, color, icon, sx, sy) {
+            root.beginDrag(id, label, color, icon, true, sx, sy)
         }
+        onHoldMove: function (sx, sy) { if (root.dragging) root.updateDrag(sx, sy) }
+        onHoldDrop: function (sx, sy) { root.finishDrag(sx, sy) }
     }
 
     Row {
         anchors.horizontalCenter: parent.horizontalCenter
         anchors.bottom: parent.bottom
-        anchors.bottomMargin: (root.currentPage === 0 || root.dragging)
-                ? root.dockBottomMargin + root.dockBarH + 10
+        anchors.bottomMargin: root.dockFade > 0.5
+                ? root.dockBottomMargin + dock.barH + 10
                 : root.dockBottomMargin + 10
         spacing: 8
         z: 3
-
         Repeater {
             model: root.pageCount
             delegate: Item {
                 width: root.currentPage === index ? 18 : 10
                 height: 10
-                Behavior on width { NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
                 Rectangle {
                     anchors.centerIn: parent
                     width: root.currentPage === index ? 18 : 7
@@ -280,8 +235,6 @@ Item {
                     radius: 3.5
                     color: "#FFFFFF"
                     opacity: root.currentPage === index ? 1.0 : 0.28
-                    Behavior on width { NumberAnimation { duration: 220; easing.type: Easing.OutCubic } }
-                    Behavior on opacity { NumberAnimation { duration: 220 } }
                 }
                 MouseArea {
                     anchors.fill: parent
@@ -313,6 +266,126 @@ Item {
         function onModelReset() {
             if (root.currentPage >= root.pageCount)
                 root.goTo(0)
+        }
+    }
+
+    Rectangle {
+        anchors.fill: parent
+        visible: root.wallPickerOpen
+        color: "#99000000"
+        z: 40
+        MouseArea {
+            anchors.fill: parent
+            onClicked: root.wallPickerOpen = false
+        }
+
+        Rectangle {
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.bottom: parent.bottom
+            height: Math.min(parent.height * 0.72, 420)
+            radius: 16
+            color: "#F2F2F7"
+            MouseArea { anchors.fill: parent }
+
+            Column {
+                anchors.fill: parent
+                anchors.margins: 16
+                spacing: 10
+
+                Text {
+                    text: "从文件选择壁纸"
+                    color: "#000000"
+                    font.pixelSize: 18
+                    font.weight: Font.DemiBold
+                }
+                Text {
+                    width: parent.width
+                    wrapMode: Text.WordWrap
+                    text: "来自图片 / 无线接收 / U盘，最多 5 张"
+                    color: "#3C3C43"
+                    font.pixelSize: 13
+                    opacity: 0.7
+                }
+
+                Flickable {
+                    width: parent.width
+                    height: Math.max(80, parent.height - 140)
+                    contentHeight: pickGrid.implicitHeight
+                    clip: true
+                    Grid {
+                        id: pickGrid
+                        width: parent.width
+                        columns: 4
+                        columnSpacing: 8
+                        rowSpacing: 8
+                        Repeater {
+                            model: root.wallPickList
+                            delegate: Item {
+                                required property var modelData
+                                width: (pickGrid.width - 24) / 4
+                                height: width * 0.7
+                                Image {
+                                    anchors.fill: parent
+                                    source: modelData.url
+                                    fillMode: Image.PreserveAspectCrop
+                                }
+                                Text {
+                                    anchors.left: parent.left
+                                    anchors.right: parent.right
+                                    anchors.bottom: parent.bottom
+                                    anchors.margins: 4
+                                    elide: Text.ElideMiddle
+                                    text: modelData.name
+                                    color: "#FFFFFF"
+                                    font.pixelSize: 11
+                                    style: Text.Outline
+                                    styleColor: "#99000000"
+                                }
+                                MouseArea {
+                                    anchors.fill: parent
+                                    onClicked: {
+                                        if (WallpaperStore.importFrom(modelData.path))
+                                            root.wallPickerOpen = false
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Text {
+                    visible: root.wallPickList.length === 0
+                    width: parent.width
+                    wrapMode: Text.WordWrap
+                    text: "暂无图片，请先在文件应用中添加"
+                    color: "#3C3C43"
+                    font.pixelSize: 13
+                    opacity: 0.7
+                }
+
+                Item {
+                    width: parent.width
+                    height: 36
+                    Rectangle {
+                        anchors.right: parent.right
+                        width: 88
+                        height: 34
+                        radius: 17
+                        color: "#007AFF"
+                        Text {
+                            anchors.centerIn: parent
+                            text: "关闭"
+                            color: "#FFFFFF"
+                            font.pixelSize: 14
+                        }
+                        MouseArea {
+                            anchors.fill: parent
+                            onClicked: root.wallPickerOpen = false
+                        }
+                    }
+                }
+            }
         }
     }
 }

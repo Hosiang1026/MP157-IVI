@@ -1,26 +1,48 @@
 [Unit]
 Description=MP157 IVI Shell
-After=network-online.target
-Wants=network-online.target
+After=local-fs.target ivi-early-splash.service
+Wants=local-fs.target ivi-early-splash.service
+Conflicts=myir.service mxapp2.service mxapp.service
+Before=myir.service
 StartLimitIntervalSec=60
 StartLimitBurst=8
 
 [Service]
-Type=notify
-NotifyAccess=main
+Type=simple
 User=root
 WorkingDirectory=/opt/ivi
-Environment=QT_QPA_PLATFORM=eglfs
-Environment=QT_QPA_EGLFS_PHYSICAL_WIDTH=154
-Environment=QT_QPA_EGLFS_PHYSICAL_HEIGHT=87
+EnvironmentFile=-/opt/ivi/board.env
 Environment=LD_LIBRARY_PATH=/opt/ivi/qt/lib
 Environment=QT_PLUGIN_PATH=/opt/ivi/qt/plugins
 Environment=QML2_IMPORT_PATH=/opt/ivi/qt/qml
 Environment=IVI_LOG_DIR=/opt/ivi/logs
+Environment=IVI_ROOT=/opt/ivi
+Environment=QT_QPA_PLATFORM=eglfs
+Environment=QT_QPA_EGLFS_INTEGRATION=eglfs_viv
+Environment=QT_QPA_EGLFS_FB=/dev/fb0
+Environment=QT_QPA_EGLFS_WIDTH=1024
+Environment=QT_QPA_EGLFS_HEIGHT=600
+Environment=QT_QPA_EGLFS_PHYSICAL_WIDTH=154
+Environment=QT_QPA_EGLFS_PHYSICAL_HEIGHT=87
+Environment=QT_QPA_FB_FORCE_FULLSCREEN=1
+Environment=QT_QPA_EGLFS_FORCE888=1
+Environment=QT_EGLFS_IMX6_NO_FB_MULTI_BUFFER=1
+Environment=QT_QPA_EVDEV_TOUCHSCREEN_PARAMETERS=/dev/input/event0
+Environment=QSG_RENDER_LOOP=basic
+Environment=QT_ENABLE_HIGHDPI_SCALING=0
+Environment=IVI_BACKLIGHT_PATH=/sys/class/backlight/panel-backlight
+Environment=IVI_ALSA_DEVICE=plughw:0,0
+Environment=IVI_ALSA_VOLUME_CONTROL=Speake
+Environment=IVI_WIFI_IFACE=wlan0
+Environment=IVI_INPUT_DEVICE=/dev/input/event1
+Environment=IVI_CAN_IFACE=can0
+Environment=IVI_CAN_BITRATE=500000
+ExecStartPre=-/usr/bin/psplash-write QUIT
+ExecStartPre=-/bin/killall -9 mxapp2 mxapp
 ExecStart=/opt/ivi/run-ivi-shell.sh
-WatchdogSec=30
 Restart=always
 RestartSec=2
+TimeoutStartSec=60
 StandardOutput=journal
 StandardError=journal
 SyslogIdentifier=ivi-shell

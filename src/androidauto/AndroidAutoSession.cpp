@@ -1,8 +1,5 @@
 #include "AndroidAutoSession.hpp"
 
-#include "GpsSource.hpp"
-#include "VehicleState.hpp"
-
 AndroidAutoSession::AndroidAutoSession(QObject *parent)
     : QObject(parent)
     , m_status(QStringLiteral("未启动"))
@@ -25,31 +22,15 @@ AndroidAutoSession::AndroidAutoSession(QObject *parent)
             m_bytesOut += out;
         emit trafficChanged();
     });
-    refreshSensors();
+    rebuildSensorSummary();
 }
 
-void AndroidAutoSession::setGpsSource(GpsSource *gps)
+void AndroidAutoSession::applySensors(const QVariantMap &sensors)
 {
-    if (m_gps == gps)
-        return;
-    if (m_gps)
-        disconnect(m_gps, nullptr, this, nullptr);
-    m_gps = gps;
-    if (m_gps)
-        connect(m_gps, &GpsSource::positionUpdated, this, &AndroidAutoSession::refreshSensors);
-    refreshSensors();
-}
-
-void AndroidAutoSession::setVehicleState(VehicleState *vehicle)
-{
-    if (m_vehicle == vehicle)
-        return;
-    if (m_vehicle)
-        disconnect(m_vehicle, nullptr, this, nullptr);
-    m_vehicle = vehicle;
-    if (m_vehicle)
-        connect(m_vehicle, &VehicleState::changed, this, &AndroidAutoSession::refreshSensors);
-    refreshSensors();
+    m_sensors = sensors;
+    if (m_sensors.contains(QStringLiteral("night")))
+        m_nightMode = m_sensors.value(QStringLiteral("night")).toBool();
+    rebuildSensorSummary();
 }
 
 void AndroidAutoSession::setNightMode(bool night)
@@ -57,8 +38,9 @@ void AndroidAutoSession::setNightMode(bool night)
     if (m_nightMode == night)
         return;
     m_nightMode = night;
+    m_sensors.insert(QStringLiteral("night"), night);
     emit nightModeChanged();
-    refreshSensors();
+    rebuildSensorSummary();
 }
 
 void AndroidAutoSession::start()
@@ -74,7 +56,7 @@ void AndroidAutoSession::start()
     setRunning(true);
     setStatus(QStringLiteral("监听 USB 互联口"));
     setDetail(QStringLiteral("请将手机插入前排 USB 互联口"));
-    refreshSensors();
+    rebuildSensorSummary();
     m_aoap.startWatch();
 }
 
@@ -183,7 +165,7 @@ void AndroidAutoSession::onAoapFailed(const QString &reason)
 void AndroidAutoSession::openDemoProjection()
 {
     m_sessionOpen = true;
-    refreshSensors();
+    rebuildSensorSummary();
     setStatus(QStringLiteral("投影中"));
     setDetail(QStringLiteral("演示画面 · 传感已注入 · TLS/实机视频未接"));
     setHasVideo(true);
@@ -194,7 +176,7 @@ void AndroidAutoSession::openLinkProbe()
     if (m_sessionOpen)
         return;
     m_sessionOpen = true;
-    refreshSensors();
+    rebuildSensorSummary();
     if (qEnvironmentVariableIsSet("IVI_AA_DEMO") || m_demoMode) {
         openDemoProjection();
         return;
@@ -224,33 +206,15 @@ void AndroidAutoSession::onPoll()
                   .arg(m_bytesOut));
 }
 
-void AndroidAutoSession::refreshSensors()
+void AndroidAutoSession::rebuildSensorSummary()
 {
-    QVariantMap map;
-    map.insert(QStringLiteral("night"), m_nightMode);
-    if (m_vehicle) {
-        map.insert(QStringLiteral("speedKmh"), m_vehicle->speed());
-        map.insert(QStringLiteral("gear"), m_vehicle->gear());
-        map.insert(QStringLiteral("odometer"), m_vehicle->odometer());
-        map.insert(QStringLiteral("trip"), m_vehicle->trip());
-    }
-    if (m_gps && m_gps->hasFix()) {
-        map.insert(QStringLiteral("latitude"), m_gps->latitude());
-        map.insert(QStringLiteral("longitude"), m_gps->longitude());
-        map.insert(QStringLiteral("course"), m_gps->course());
-        map.insert(QStringLiteral("gpsSpeedMps"), m_gps->speedMps());
-        map.insert(QStringLiteral("hasFix"), true);
-    } else {
-        map.insert(QStringLiteral("hasFix"), false);
-    }
-    m_sensors = map;
-
-    const int speed = m_vehicle ? m_vehicle->speed() : -1;
-    const QString gear = m_vehicle ? m_vehicle->gear() : QStringLiteral("-");
-    const QString gps = (m_gps && m_gps->hasFix())
+    m_sensors.insert(QStringLiteral("night"), m_nightMode);
+    const int speed = m_sensors.value(QStringLiteral("speedKmh"), -1).toInt();
+    const QString gear = m_sensors.value(QStringLiteral("gear"), QStringLiteral("-")).toString();
+    const QString gps = m_sensors.value(QStringLiteral("hasFix")).toBool()
         ? QStringLiteral("%1,%2")
-              .arg(m_gps->latitude(), 0, 'f', 4)
-              .arg(m_gps->longitude(), 0, 'f', 4)
+              .arg(m_sensors.value(QStringLiteral("latitude")).toDouble(), 0, 'f', 4)
+              .arg(m_sensors.value(QStringLiteral("longitude")).toDouble(), 0, 'f', 4)
         : QStringLiteral("无定位");
     m_sensorSummary = QStringLiteral("%1 km/h %2 · %3 · %4")
                           .arg(speed)

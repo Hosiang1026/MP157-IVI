@@ -5,12 +5,85 @@ import IviShell
 
 Item {
     id: root
-    property bool wallPickerOpen: false
-    property var wallPickList: []
+    property bool wifiSheetOpen: false
+    property bool btSheetOpen: false
+    property bool wifiPassOpen: false
+    property string wifiPickSsid: ""
+    property bool wifiPickSecure: true
 
-    function openWallPicker() {
-        wallPickList = WallpaperStore.pickableImages()
-        wallPickerOpen = true
+    function openBtSheet() {
+        btSheetOpen = true
+        if (!SystemState.bluetooth)
+            SystemState.bluetooth = true
+        BluetoothMediaHub.refresh()
+        BluetoothMediaHub.startScan()
+    }
+
+    function closeBtSheet() {
+        btSheetOpen = false
+    }
+
+    function btStateText(dev) {
+        if (!dev)
+            return ""
+        if (dev.connected)
+            return "已连接"
+        if (dev.paired)
+            return "已配对"
+        return "未配对"
+    }
+
+    function pickBluetooth(dev) {
+        if (!dev || !dev.address || BluetoothMediaHub.scanning || BluetoothMediaHub.connecting)
+            return
+        if (dev.connected) {
+            BluetoothMediaHub.disconnectDevice(dev.address)
+            return
+        }
+        BluetoothMediaHub.connectDeviceAsync(dev.address)
+    }
+
+    function openWifiSheet() {
+        wifiPassOpen = false
+        wifiPickSsid = ""
+        wifiSheetOpen = true
+        if (!SystemState.wifi)
+            SystemState.wifi = true
+        SystemState.scanWifi()
+    }
+
+    function wifiSignalText(level) {
+        if (level >= -55)
+            return "强"
+        if (level >= -70)
+            return "中"
+        return "弱"
+    }
+
+    function pickWifi(net) {
+        if (!net || !net.ssid || SystemState.wifiBusy)
+            return
+        if (SystemState.wifiName === net.ssid)
+            return
+        if (!net.secure) {
+            SystemState.connectWifi(net.ssid, "")
+            return
+        }
+        if (net.ssid === SystemState.wifiSavedSsid && SystemState.wifiSavedPassword.length > 0) {
+            SystemState.connectWifi(net.ssid, SystemState.wifiSavedPassword)
+            return
+        }
+        wifiPickSsid = net.ssid
+        wifiPickSecure = !!net.secure
+        wifiPassField.text = ""
+        wifiPassOpen = true
+    }
+
+    function confirmWifiPass() {
+        if (!wifiPickSsid.length)
+            return
+        SystemState.connectWifi(wifiPickSsid, wifiPassField.text)
+        wifiPassOpen = false
     }
 
     Rectangle {
@@ -89,6 +162,7 @@ Item {
                             }
                         }
                         Text {
+                            id: btLabel
                             anchors.left: settingsBtIcon.right
                             anchors.leftMargin: 10
                             anchors.verticalCenter: parent.verticalCenter
@@ -96,12 +170,47 @@ Item {
                             color: SystemState.ink
                             font.pixelSize: 16
                         }
+                        Text {
+                            anchors.left: btLabel.right
+                            anchors.leftMargin: 10
+                            anchors.right: btChevron.left
+                            anchors.rightMargin: 4
+                            anchors.verticalCenter: parent.verticalCenter
+                            horizontalAlignment: Text.AlignRight
+                            elide: Text.ElideRight
+                            text: !SystemState.bluetooth ? "关闭"
+                                  : ((SystemState.bluetoothConnected
+                                      || BluetoothMediaHub.phoneConnected
+                                      || BluetoothMediaHub.activeConnected)
+                                     ? (BluetoothMediaHub.phoneName
+                                        || BluetoothMediaHub.activeName
+                                        || "已连接")
+                                     : "未连接")
+                            color: SystemState.secondary
+                            font.pixelSize: 15
+                        }
+                        IosIcon {
+                            id: btChevron
+                            anchors.right: btSwitch.left
+                            anchors.rightMargin: 8
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: 12
+                            height: 12
+                            name: "chevron"
+                            ink: SystemState.secondary
+                        }
                         IosToggle {
+                            id: btSwitch
                             anchors.right: parent.right
                             anchors.rightMargin: 14
                             anchors.verticalCenter: parent.verticalCenter
                             checked: SystemState.bluetooth
                             onToggled: function (v) { SystemState.bluetooth = v }
+                        }
+                        MouseArea {
+                            anchors.fill: parent
+                            anchors.rightMargin: btSwitch.width + 28
+                            onClicked: root.openBtSheet()
                         }
                     }
                     Rectangle { x: 16; width: parent.width - 16; height: 1; color: SystemState.separator }
@@ -156,6 +265,7 @@ Item {
                             }
                         }
                         Text {
+                            id: wifiLabel
                             anchors.left: settingsWifiIcon.right
                             anchors.leftMargin: 8
                             anchors.verticalCenter: parent.verticalCenter
@@ -164,10 +274,15 @@ Item {
                             font.pixelSize: 16
                         }
                         Text {
+                            anchors.left: wifiLabel.right
+                            anchors.leftMargin: 10
                             anchors.right: wifiChevron.left
                             anchors.rightMargin: 4
                             anchors.verticalCenter: parent.verticalCenter
-                            text: !SystemState.wifi ? "关闭" : (SystemState.wifiName.length > 0 ? SystemState.wifiName : "未连接")
+                            horizontalAlignment: Text.AlignRight
+                            elide: Text.ElideRight
+                            text: !SystemState.wifi ? "关闭"
+                                  : (SystemState.wifiName.length > 0 ? SystemState.wifiName : "未连接")
                             color: SystemState.secondary
                             font.pixelSize: 15
                         }
@@ -189,6 +304,11 @@ Item {
                             checked: SystemState.wifi
                             onToggled: function (v) { SystemState.wifi = v }
                         }
+                        MouseArea {
+                            anchors.fill: parent
+                            anchors.rightMargin: wifiSwitch.width + 28
+                            onClicked: root.openWifiSheet()
+                        }
                     }
                 }
             }
@@ -205,18 +325,13 @@ Item {
                 Text {
                     anchors.left: parent.left
                     anchors.leftMargin: 16
+                    anchors.right: notifySwitch.left
+                    anchors.rightMargin: 12
                     anchors.verticalCenter: parent.verticalCenter
+                    elide: Text.ElideRight
                     text: "状态栏显示通知"
                     color: SystemState.ink
                     font.pixelSize: 16
-                }
-                Text {
-                    anchors.right: notifySwitch.left
-                    anchors.rightMargin: 10
-                    anchors.verticalCenter: parent.verticalCenter
-                    text: BluetoothMediaHub.phoneConnected ? "iPhone 通知" : "未连手机"
-                    color: SystemState.secondary
-                    font.pixelSize: 13
                 }
                 IosToggle {
                     id: notifySwitch
@@ -245,6 +360,7 @@ Item {
                         height: 56
                         color: "transparent"
                         Text {
+                            id: autoLabel
                             anchors.left: parent.left
                             anchors.leftMargin: 16
                             anchors.verticalCenter: parent.verticalCenter
@@ -253,9 +369,13 @@ Item {
                             font.pixelSize: 16
                         }
                         Text {
+                            anchors.left: autoLabel.right
+                            anchors.leftMargin: 10
                             anchors.right: autoSwitch.left
                             anchors.rightMargin: 10
                             anchors.verticalCenter: parent.verticalCenter
+                            horizontalAlignment: Text.AlignRight
+                            elide: Text.ElideRight
                             text: SystemState.dark ? "深色" : "浅色"
                             color: SystemState.secondary
                             font.pixelSize: 15
@@ -303,6 +423,31 @@ Item {
             }
 
             Item { width: 1; height: 6 }
+            Rectangle {
+                width: parent.width
+                height: 56
+                radius: 14
+                color: SystemState.card
+                border.width: 1 / Screen.devicePixelRatio
+                border.color: SystemState.separator
+                Text {
+                    anchors.left: parent.left
+                    anchors.leftMargin: 16
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: "首页天气特效"
+                    color: SystemState.ink
+                    font.pixelSize: 16
+                }
+                IosToggle {
+                    anchors.right: parent.right
+                    anchors.rightMargin: 14
+                    anchors.verticalCenter: parent.verticalCenter
+                    checked: SystemState.weatherFxEnabled
+                    onToggled: function (v) { SystemState.weatherFxEnabled = v }
+                }
+            }
+
+            Item { width: 1; height: 6 }
             Text { text: "GPS"; color: SystemState.secondary; font.pixelSize: 13; leftPadding: 16 }
             Rectangle {
                 width: parent.width
@@ -315,31 +460,39 @@ Item {
                     anchors.fill: parent
                     anchors.margins: 14
                     spacing: 10
-                    Row {
+                    Item {
                         width: parent.width
+                        height: 34
                         Text {
-                            width: parent.width - 80
+                            anchors.left: parent.left
+                            anchors.right: gpsSwitch.left
+                            anchors.rightMargin: 12
+                            anchors.verticalCenter: parent.verticalCenter
                             text: GpsSource.status
                             color: SystemState.ink
                             font.pixelSize: 15
                             elide: Text.ElideRight
-                            anchors.verticalCenter: parent.verticalCenter
                         }
                         IosToggle {
+                            id: gpsSwitch
+                            anchors.right: parent.right
                             anchors.verticalCenter: parent.verticalCenter
                             checked: GpsSource.enabled
                             onToggled: function (v) { GpsSource.enabled = v }
                         }
                     }
                     Text {
+                        width: parent.width
                         text: GpsSource.hasFix
                               ? (GpsSource.latitude.toFixed(5) + ", " + GpsSource.longitude.toFixed(5)
                                  + " · " + Math.round(GpsSource.speedMps * 3.6) + " km/h")
                               : "无定位"
                         color: SystemState.secondary
                         font.pixelSize: 13
+                        elide: Text.ElideRight
                     }
                     Row {
+                        width: parent.width
                         spacing: 10
                         IosSegmented {
                             width: 176
@@ -356,9 +509,11 @@ Item {
                             }
                         }
                         Text {
+                            width: parent.width - 186
                             text: GpsSource.device
                             color: SystemState.secondary
                             font.pixelSize: 12
+                            elide: Text.ElideMiddle
                             anchors.verticalCenter: parent.verticalCenter
                         }
                     }
@@ -378,24 +533,18 @@ Item {
                     anchors.left: parent.left
                     anchors.leftMargin: 16
                     anchors.verticalCenter: parent.verticalCenter
-                    text: "亮度"
-                    color: SystemState.ink
-                    font.pixelSize: 16
-                }
-                Text {
-                    anchors.right: brightnessSlider.left
-                    anchors.rightMargin: 8
-                    anchors.verticalCenter: parent.verticalCenter
+                    width: 48
                     text: Math.round(SystemState.brightness * 100) + "%"
                     color: SystemState.secondary
                     font.pixelSize: 14
                 }
                 Slider {
                     id: brightnessSlider
+                    anchors.left: parent.left
+                    anchors.leftMargin: 72
                     anchors.right: parent.right
                     anchors.rightMargin: 12
                     anchors.verticalCenter: parent.verticalCenter
-                    width: 280
                     from: 0.15
                     to: 1
                     Component.onCompleted: value = SystemState.brightness
@@ -440,16 +589,18 @@ Item {
                     anchors.left: parent.left
                     anchors.leftMargin: 16
                     anchors.verticalCenter: parent.verticalCenter
-                    text: "音量"
-                    color: SystemState.ink
-                    font.pixelSize: 16
+                    width: 48
+                    text: Math.round(SystemState.volume * 100) + "%"
+                    color: SystemState.secondary
+                    font.pixelSize: 14
                 }
                 Slider {
                     id: volumeSlider
+                    anchors.left: parent.left
+                    anchors.leftMargin: 72
                     anchors.right: parent.right
                     anchors.rightMargin: 12
                     anchors.verticalCenter: parent.verticalCenter
-                    width: 280
                     from: 0
                     to: 1
                     Component.onCompleted: value = SystemState.volume
@@ -573,16 +724,103 @@ Item {
                         font.pixelSize: 14
                     }
                     Text {
-                        text: "网络 " + (!SystemState.wifi ? "关闭" : (SystemState.wifiName.length ? SystemState.wifiName : "未连接"))
-                              + " · 蓝牙 " + (SystemState.bluetooth ? "开" : "关")
-                        color: SystemState.secondary
-                        font.pixelSize: 13
-                    }
-                    Text {
                         visible: SystemState.developerMode
                         text: "开发者模式已开启"
                         color: SystemState.tint
                         font.pixelSize: 13
+                    }
+                    Rectangle {
+                        width: parent.width
+                        height: 1
+                        color: SystemState.separator
+                    }
+                    Text {
+                        visible: UpdateService.status !== "idle"
+                        text: UpdateService.statusText
+                        color: SystemState.ink
+                        font.pixelSize: 15
+                        wrapMode: Text.WordWrap
+                        width: parent.width
+                    }
+                    Text {
+                        visible: UpdateService.notes.length > 0 && (UpdateService.status === "available" || UpdateService.status === "ready")
+                        text: UpdateService.notes
+                        color: SystemState.secondary
+                        font.pixelSize: 13
+                        wrapMode: Text.WordWrap
+                        width: parent.width
+                    }
+                    Rectangle {
+                        visible: UpdateService.status === "downloading" || UpdateService.status === "verifying" || UpdateService.status === "applying"
+                        width: parent.width
+                        height: 6
+                        radius: 3
+                        color: SystemState.fill
+                        Rectangle {
+                            width: parent.width * UpdateService.progress
+                            height: parent.height
+                            radius: 3
+                            color: SystemState.tint
+                        }
+                    }
+                    Row {
+                        spacing: 10
+                        IosPressable {
+                            width: 120
+                            height: 34
+                            enabled: !UpdateService.busy
+                            onClicked: {
+                                if (SystemState.developerMode)
+                                    UpdateService.manifestUrl = manifestField.text
+                                UpdateService.checkForUpdate()
+                            }
+                            Rectangle {
+                                anchors.fill: parent
+                                radius: 17
+                                color: UpdateService.busy ? SystemState.fill : SystemState.tint
+                                Text {
+                                    anchors.centerIn: parent
+                                    text: UpdateService.busy ? "检查中" : "检查更新"
+                                    color: UpdateService.busy ? SystemState.secondary : "#FFFFFF"
+                                    font.pixelSize: 14
+                                }
+                            }
+                        }
+                        IosPressable {
+                            visible: UpdateService.status === "available"
+                            width: 120
+                            height: 34
+                            enabled: !UpdateService.busy
+                            onClicked: UpdateService.startUpdate()
+                            Rectangle {
+                                anchors.fill: parent
+                                radius: 17
+                                color: SystemState.success
+                                Text {
+                                    anchors.centerIn: parent
+                                    text: "立即升级"
+                                    color: "#FFFFFF"
+                                    font.pixelSize: 14
+                                }
+                            }
+                        }
+                        IosPressable {
+                            visible: UpdateService.busy
+                            width: 80
+                            height: 34
+                            onClicked: UpdateService.cancel()
+                            Rectangle {
+                                anchors.fill: parent
+                                radius: 17
+                                color: SystemState.fill
+                                Text {
+                                    anchors.centerIn: parent
+                                    text: "取消"
+                                    color: SystemState.ink
+                                    font.pixelSize: 14
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -694,219 +932,29 @@ Item {
                 }
             }
 
-            Item { width: 1; height: 6 }
-            Text { text: "软件更新"; color: SystemState.secondary; font.pixelSize: 13; leftPadding: 16 }
-            Rectangle {
-                width: parent.width
-                height: updateCol.implicitHeight + 24
-                radius: 14
-                color: SystemState.card
-                border.width: 1 / Screen.devicePixelRatio
-                border.color: SystemState.separator
-                Column {
-                    id: updateCol
-                    x: 16
-                    y: 12
-                    width: parent.width - 32
-                    spacing: 10
-                    Text {
-                        text: UpdateService.statusText
-                        color: SystemState.ink
-                        font.pixelSize: 15
-                        wrapMode: Text.WordWrap
-                        width: parent.width
-                    }
-                    Text {
-                        visible: UpdateService.notes.length > 0 && (UpdateService.status === "available" || UpdateService.status === "ready")
-                        text: UpdateService.notes
-                        color: SystemState.secondary
-                        font.pixelSize: 13
-                        wrapMode: Text.WordWrap
-                        width: parent.width
-                    }
-                    Rectangle {
-                        visible: UpdateService.status === "downloading" || UpdateService.status === "verifying" || UpdateService.status === "applying"
-                        width: parent.width
-                        height: 6
-                        radius: 3
-                        color: SystemState.fill
-                        Rectangle {
-                            width: parent.width * UpdateService.progress
-                            height: parent.height
-                            radius: 3
-                            color: SystemState.tint
-                        }
-                    }
-                    Row {
-                        spacing: 10
-                        IosPressable {
-                            width: 120
-                            height: 34
-                            enabled: !UpdateService.busy
-                            onClicked: {
-                                if (SystemState.developerMode)
-                                    UpdateService.manifestUrl = manifestField.text
-                                UpdateService.checkForUpdate()
-                            }
-                            Rectangle {
-                                anchors.fill: parent
-                                radius: 17
-                                color: UpdateService.busy ? SystemState.fill : SystemState.tint
-                                Text {
-                                    anchors.centerIn: parent
-                                    text: UpdateService.busy ? "检查中" : "检查更新"
-                                    color: UpdateService.busy ? SystemState.secondary : "#FFFFFF"
-                                    font.pixelSize: 14
-                                }
-                            }
-                        }
-                        IosPressable {
-                            visible: UpdateService.status === "available"
-                            width: 120
-                            height: 34
-                            enabled: !UpdateService.busy
-                            onClicked: UpdateService.startUpdate()
-                            Rectangle {
-                                anchors.fill: parent
-                                radius: 17
-                                color: SystemState.success
-                                Text {
-                                    anchors.centerIn: parent
-                                    text: "立即升级"
-                                    color: "#FFFFFF"
-                                    font.pixelSize: 14
-                                }
-                            }
-                        }
-                        IosPressable {
-                            visible: UpdateService.busy
-                            width: 80
-                            height: 34
-                            onClicked: UpdateService.cancel()
-                            Rectangle {
-                                anchors.fill: parent
-                                radius: 17
-                                color: SystemState.fill
-                                Text {
-                                    anchors.centerIn: parent
-                                    text: "取消"
-                                    color: SystemState.ink
-                                    font.pixelSize: 14
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            Item { width: 1; height: 6 }
-            Text { text: "壁纸"; color: SystemState.secondary; font.pixelSize: 13; leftPadding: 16 }
-            Rectangle {
-                width: parent.width
-                height: wallGrid.implicitHeight + 58
-                radius: 14
-                color: SystemState.card
-                border.width: 1 / Screen.devicePixelRatio
-                border.color: SystemState.separator
-                Grid {
-                    id: wallGrid
-                    x: 12
-                    y: 12
-                    width: parent.width - 24
-                    columns: 5
-                    columnSpacing: 8
-                    rowSpacing: 8
-                    Repeater {
-                        model: WallpaperStore.items
-                        delegate: IosPressable {
-                            required property var modelData
-                            width: (wallGrid.width - 32) / 5
-                            height: width * 0.62
-                            onClicked: WallpaperStore.select(modelData.path)
-                            Item {
-                                anchors.fill: parent
-                                Image {
-                                    anchors.fill: parent
-                                    anchors.margins: 3
-                                    source: modelData.path
-                                    fillMode: Image.PreserveAspectCrop
-                                }
-                                Rectangle {
-                                    anchors.fill: parent
-                                    color: "transparent"
-                                    radius: 8
-                                    border.width: 2
-                                    border.color: WallpaperStore.current === modelData.path ? SystemState.tint : "transparent"
-                                }
-                                Text {
-                                    anchors.bottom: parent.bottom
-                                    anchors.bottomMargin: 6
-                                    anchors.horizontalCenter: parent.horizontalCenter
-                                    text: modelData.name
-                                    color: "#FFFFFF"
-                                    font.pixelSize: 11
-                                    style: Text.Outline
-                                    styleColor: "#99000000"
-                                }
-                                Rectangle {
-                                    visible: modelData.custom === true
-                                    anchors.top: parent.top
-                                    anchors.right: parent.right
-                                    anchors.margins: 2
-                                    width: 22
-                                    height: 22
-                                    radius: 11
-                                    color: "#CC000000"
-                                    z: 2
-                                    Text {
-                                        anchors.centerIn: parent
-                                        text: "×"
-                                        color: "#FFFFFF"
-                                        font.pixelSize: 14
-                                    }
-                                    MouseArea {
-                                        anchors.fill: parent
-                                        onClicked: WallpaperStore.removeCustom(modelData.path)
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-                IosPressable {
-                    anchors.right: parent.right
-                    anchors.rightMargin: 12
-                    anchors.bottom: parent.bottom
-                    anchors.bottomMargin: 10
-                    width: 96
-                    height: 30
-                    onClicked: root.openWallPicker()
-                    Rectangle {
-                        anchors.fill: parent
-                        radius: 15
-                        color: SystemState.tint
-                        Text { anchors.centerIn: parent; text: "上传壁纸"; color: "#FFFFFF"; font.pixelSize: 13 }
-                    }
-                }
-            }
         }
     }
 
-    Rectangle {
+    Item {
         anchors.fill: parent
-        visible: root.wallPickerOpen
-        color: "#99000000"
-        z: 30
+        visible: root.btSheetOpen
+        z: 85
+
+        Rectangle {
+            anchors.fill: parent
+            color: "#66000000"
+        }
         MouseArea {
             anchors.fill: parent
-            onClicked: root.wallPickerOpen = false
+            onClicked: root.closeBtSheet()
         }
 
         Rectangle {
+            id: btSheet
             anchors.left: parent.left
             anchors.right: parent.right
             anchors.bottom: parent.bottom
-            height: Math.min(parent.height * 0.72, 420)
+            height: Math.min(parent.height * 0.82, 480)
             radius: 16
             color: SystemState.card
             border.width: 1 / Screen.devicePixelRatio
@@ -914,91 +962,415 @@ Item {
             MouseArea { anchors.fill: parent }
 
             Column {
-                anchors.fill: parent
+                id: btSheetHeader
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.top: parent.top
                 anchors.margins: 16
                 spacing: 10
 
-                Text {
-                    text: "从文件选择壁纸"
-                    color: SystemState.ink
-                    font.pixelSize: 18
-                    font.bold: true
+                Row {
+                    width: parent.width
+                    Text {
+                        width: parent.width - 88
+                        text: "蓝牙"
+                        color: SystemState.ink
+                        font.pixelSize: 18
+                        font.bold: true
+                        anchors.verticalCenter: parent.verticalCenter
+                    }
+                    IosPressable {
+                        width: 80
+                        height: 34
+                        anchors.verticalCenter: parent.verticalCenter
+                        enabled: !BluetoothMediaHub.scanning
+                        Rectangle {
+                            anchors.fill: parent
+                            radius: 10
+                            color: SystemState.fill
+                        }
+                        Text {
+                            anchors.centerIn: parent
+                            text: BluetoothMediaHub.scanning ? "扫描中" : "扫描"
+                            color: SystemState.ink
+                            font.pixelSize: 14
+                        }
+                        onClicked: BluetoothMediaHub.startScan()
+                    }
                 }
                 Text {
                     width: parent.width
                     wrapMode: Text.WordWrap
-                    text: "图片来自文件应用「图片 / 无线接收」"
+                    text: BluetoothMediaHub.connecting ? BluetoothMediaHub.status
+                          : (BluetoothMediaHub.scanning ? "正在扫描附近设备…"
+                          : (BluetoothMediaHub.status.length ? BluetoothMediaHub.status
+                          : "点设备名称自动配对并连接"))
                     color: SystemState.secondary
                     font.pixelSize: 13
                 }
+            }
 
-                Flickable {
+            IosPressable {
+                id: btSheetClose
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.bottom: parent.bottom
+                anchors.margins: 16
+                height: 44
+                z: 2
+                Rectangle {
+                    anchors.fill: parent
+                    radius: 12
+                    color: SystemState.fill
+                }
+                Text {
+                    anchors.centerIn: parent
+                    text: "关闭"
+                    color: SystemState.ink
+                    font.pixelSize: 16
+                }
+                onClicked: root.closeBtSheet()
+            }
+
+            Flickable {
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.top: btSheetHeader.bottom
+                anchors.bottom: btSheetClose.top
+                anchors.leftMargin: 16
+                anchors.rightMargin: 16
+                anchors.topMargin: 10
+                anchors.bottomMargin: 10
+                clip: true
+                contentHeight: btDevCol.height
+                Column {
+                    id: btDevCol
                     width: parent.width
-                    height: Math.max(80, parent.height - 140)
-                    contentHeight: pickGrid.implicitHeight
-                    clip: true
-                    Grid {
-                        id: pickGrid
+                    spacing: 2
+                    Text {
+                        visible: BluetoothMediaHub.devices.length === 0
                         width: parent.width
-                        columns: 4
-                        columnSpacing: 8
-                        rowSpacing: 8
-                        Repeater {
-                            model: root.wallPickList
-                            delegate: IosPressable {
-                                required property var modelData
-                                width: (pickGrid.width - 24) / 4
-                                height: width * 0.7
-                                onClicked: {
-                                    WallpaperStore.importFrom(modelData.path)
-                                    root.wallPickerOpen = false
-                                }
-                                Image {
-                                    anchors.fill: parent
-                                    source: modelData.url
-                                    fillMode: Image.PreserveAspectCrop
+                        height: 48
+                        text: BluetoothMediaHub.scanning ? "扫描中…" : "未发现设备，点右上角扫描"
+                        color: SystemState.secondary
+                        font.pixelSize: 14
+                        horizontalAlignment: Text.AlignHCenter
+                        verticalAlignment: Text.AlignVCenter
+                    }
+                    Repeater {
+                        model: BluetoothMediaHub.devices
+                        delegate: IosPressable {
+                            required property var modelData
+                            width: btDevCol.width
+                            height: 56
+                            enabled: !BluetoothMediaHub.scanning && !BluetoothMediaHub.connecting
+                            onClicked: root.pickBluetooth(modelData)
+                            Rectangle {
+                                anchors.fill: parent
+                                radius: 10
+                                color: modelData.connected ? SystemState.selected : "transparent"
+                            }
+                            Column {
+                                anchors.left: parent.left
+                                anchors.leftMargin: 10
+                                anchors.verticalCenter: parent.verticalCenter
+                                width: parent.width - 100
+                                spacing: 2
+                                Text {
+                                    width: parent.width
+                                    elide: Text.ElideRight
+                                    text: modelData.name || modelData.address
+                                    color: SystemState.ink
+                                    font.pixelSize: 15
                                 }
                                 Text {
-                                    anchors.left: parent.left
-                                    anchors.right: parent.right
-                                    anchors.bottom: parent.bottom
-                                    anchors.margins: 4
-                                    elide: Text.ElideMiddle
-                                    text: modelData.name
-                                    color: "#FFFFFF"
-                                    font.pixelSize: 11
-                                    style: Text.Outline
-                                    styleColor: "#99000000"
+                                    width: parent.width
+                                    elide: Text.ElideRight
+                                    text: modelData.address
+                                    color: SystemState.secondary
+                                    font.pixelSize: 12
                                 }
+                            }
+                            Text {
+                                anchors.right: parent.right
+                                anchors.rightMargin: 10
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: root.btStateText(modelData)
+                                color: modelData.connected ? SystemState.tint : SystemState.secondary
+                                font.pixelSize: 12
                             }
                         }
                     }
                 }
+            }
+        }
+    }
 
+    Item {
+        anchors.fill: parent
+        visible: root.wifiSheetOpen
+        z: 80
+
+        Rectangle {
+            anchors.fill: parent
+            color: "#66000000"
+        }
+        MouseArea {
+            anchors.fill: parent
+            onClicked: {
+                root.wifiPassOpen = false
+                root.wifiSheetOpen = false
+            }
+        }
+
+        Rectangle {
+            id: wifiSheet
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.bottom: parent.bottom
+            height: Math.min(parent.height * 0.82, 480)
+            radius: 16
+            color: SystemState.card
+            border.width: 1 / Screen.devicePixelRatio
+            border.color: SystemState.separator
+            MouseArea { anchors.fill: parent }
+
+            Column {
+                id: wifiSheetHeader
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.top: parent.top
+                anchors.margins: 16
+                spacing: 10
+                Row {
+                    width: parent.width
+                    Text {
+                        width: parent.width - 88
+                        text: "无线局域网"
+                        color: SystemState.ink
+                        font.pixelSize: 18
+                        font.bold: true
+                        anchors.verticalCenter: parent.verticalCenter
+                    }
+                    IosPressable {
+                        width: 80
+                        height: 34
+                        anchors.verticalCenter: parent.verticalCenter
+                        enabled: !SystemState.wifiBusy
+                        Rectangle {
+                            anchors.fill: parent
+                            radius: 10
+                            color: SystemState.fill
+                        }
+                        Text {
+                            anchors.centerIn: parent
+                            text: SystemState.wifiJoinStatus.indexOf("扫描") >= 0 ? "扫描中" : "刷新"
+                            color: SystemState.ink
+                            font.pixelSize: 14
+                        }
+                        onClicked: SystemState.scanWifi()
+                    }
+                }
                 Text {
-                    visible: root.wallPickList.length === 0
                     width: parent.width
                     wrapMode: Text.WordWrap
-                    text: "暂无图片，请先在文件应用中添加"
+                    text: SystemState.wifiBusy ? SystemState.wifiJoinStatus
+                          : (SystemState.wifiName.length ? ("已连接 " + SystemState.wifiName)
+                          : "点下方热点；加密网络会弹出密码框")
                     color: SystemState.secondary
                     font.pixelSize: 13
                 }
+            }
 
-                IosPressable {
+            IosPressable {
+                id: wifiSheetClose
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.bottom: parent.bottom
+                anchors.margins: 16
+                height: 44
+                z: 2
+                Rectangle {
+                    anchors.fill: parent
+                    radius: 12
+                    color: SystemState.fill
+                }
+                Text {
+                    anchors.centerIn: parent
+                    text: "关闭"
+                    color: SystemState.ink
+                    font.pixelSize: 16
+                }
+                onClicked: {
+                    root.wifiPassOpen = false
+                    root.wifiSheetOpen = false
+                }
+            }
+
+            Flickable {
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.top: wifiSheetHeader.bottom
+                anchors.bottom: wifiSheetClose.top
+                anchors.leftMargin: 16
+                anchors.rightMargin: 16
+                anchors.topMargin: 10
+                anchors.bottomMargin: 10
+                clip: true
+                contentHeight: wifiNetCol.height
+                Column {
+                    id: wifiNetCol
                     width: parent.width
-                    height: 48
-                    Rectangle {
-                        anchors.fill: parent
-                        radius: 12
-                        color: SystemState.fill
+                    spacing: 2
+                    Text {
+                        visible: SystemState.wifiNetworks.length === 0
+                        width: parent.width
+                        height: 48
+                        text: SystemState.wifiJoinStatus.indexOf("扫描") >= 0 ? "正在扫描附近热点…" : "未发现热点，点右上角刷新"
+                        color: SystemState.secondary
+                        font.pixelSize: 14
+                        horizontalAlignment: Text.AlignHCenter
+                        verticalAlignment: Text.AlignVCenter
+                    }
+                    Repeater {
+                        model: SystemState.wifiNetworks
+                        delegate: IosPressable {
+                            required property var modelData
+                            width: wifiNetCol.width
+                            height: 48
+                            enabled: !SystemState.wifiBusy
+                            onClicked: root.pickWifi(modelData)
+                            Rectangle {
+                                anchors.fill: parent
+                                radius: 10
+                                color: (root.wifiPickSsid === modelData.ssid || SystemState.wifiName === modelData.ssid)
+                                       ? SystemState.selected : "transparent"
+                            }
+                            Text {
+                                anchors.left: parent.left
+                                anchors.leftMargin: 10
+                                anchors.verticalCenter: parent.verticalCenter
+                                width: parent.width - 100
+                                elide: Text.ElideRight
+                                text: modelData.ssid + (SystemState.wifiName === modelData.ssid ? " · 已连接" : "")
+                                color: SystemState.ink
+                                font.pixelSize: 15
+                            }
+                            Text {
+                                anchors.right: parent.right
+                                anchors.rightMargin: 10
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: (modelData.secure ? "锁 · " : "") + root.wifiSignalText(modelData.signal)
+                                color: SystemState.secondary
+                                font.pixelSize: 12
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        Rectangle {
+            id: wifiPassOverlay
+            anchors.fill: parent
+            visible: root.wifiPassOpen
+            z: 10
+            color: "#66000000"
+            onVisibleChanged: {
+                if (visible)
+                    Qt.callLater(function () { wifiPassField.forceActiveFocus() })
+            }
+            MouseArea {
+                anchors.fill: parent
+                onClicked: root.wifiPassOpen = false
+            }
+            Rectangle {
+                id: wifiPassDialog
+                anchors.horizontalCenter: parent.horizontalCenter
+                width: Math.min(parent.width - 48, 420)
+                height: wifiPassCol.implicitHeight + 36
+                property real kbH: wifiPassField.activeFocus ? 340 : 0
+                y: Math.max(12, Math.min((parent.height - height) / 2,
+                                         parent.height - kbH - height - 12))
+                Behavior on y { NumberAnimation { duration: 160; easing.type: Easing.OutCubic } }
+                radius: 16
+                color: SystemState.card
+                border.width: 1 / Screen.devicePixelRatio
+                border.color: SystemState.separator
+                MouseArea { anchors.fill: parent }
+                Column {
+                    id: wifiPassCol
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.top: parent.top
+                    anchors.margins: 18
+                    spacing: 12
+                    Text {
+                        width: parent.width
+                        text: "连接 Wi‑Fi"
+                        color: SystemState.ink
+                        font.pixelSize: 18
+                        font.bold: true
                     }
                     Text {
-                        anchors.centerIn: parent
-                        text: "取消"
-                        color: SystemState.ink
-                        font.pixelSize: 16
+                        width: parent.width
+                        wrapMode: Text.WordWrap
+                        text: root.wifiPickSsid
+                        color: SystemState.secondary
+                        font.pixelSize: 14
                     }
-                    onClicked: root.wallPickerOpen = false
+                    TextField {
+                        id: wifiPassField
+                        width: parent.width
+                        height: 44
+                        placeholderText: "输入密码"
+                        echoMode: TextInput.Password
+                        color: SystemState.ink
+                        placeholderTextColor: SystemState.secondary
+                        background: Rectangle {
+                            radius: 10
+                            color: SystemState.fill
+                        }
+                        Keys.onReturnPressed: root.confirmWifiPass()
+                    }
+                    Row {
+                        width: parent.width
+                        spacing: 10
+                        IosPressable {
+                            width: (parent.width - 10) / 2
+                            height: 44
+                            Rectangle {
+                                anchors.fill: parent
+                                radius: 12
+                                color: SystemState.fill
+                            }
+                            Text {
+                                anchors.centerIn: parent
+                                text: "取消"
+                                color: SystemState.ink
+                                font.pixelSize: 16
+                            }
+                            onClicked: root.wifiPassOpen = false
+                        }
+                        IosPressable {
+                            width: (parent.width - 10) / 2
+                            height: 44
+                            enabled: !SystemState.wifiBusy && wifiPassField.text.length >= 8
+                            Rectangle {
+                                anchors.fill: parent
+                                radius: 12
+                                color: enabled ? SystemState.tint : SystemState.fill
+                            }
+                            Text {
+                                anchors.centerIn: parent
+                                text: SystemState.wifiBusy ? "连接中…" : "连接"
+                                color: enabled ? "#FFFFFF" : SystemState.secondary
+                                font.pixelSize: 16
+                                font.bold: true
+                            }
+                            onClicked: root.confirmWifiPass()
+                        }
+                    }
                 }
             }
         }
@@ -1008,5 +1380,19 @@ Item {
         target: SystemState
         function onBrightnessChanged() { brightnessSlider.value = SystemState.brightness }
         function onVolumeChanged() { volumeSlider.value = SystemState.volume }
+        function onWifiNameChanged() {
+            if (SystemState.wifiName.length > 0 && SystemState.wifiName !== "已连接") {
+                root.wifiPassOpen = false
+                root.wifiSheetOpen = false
+            }
+        }
+    }
+
+    Connections {
+        target: BluetoothMediaHub
+        function onConnectFinished(ok, message) {
+            if (ok)
+                root.closeBtSheet()
+        }
     }
 }

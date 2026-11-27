@@ -17,6 +17,10 @@ set_source_files_properties(
     PROPERTIES QT_RESOURCE_ALIAS "skoda-oem-icon.png"
 )
 set_source_files_properties(
+    ${CMAKE_SOURCE_DIR}/assets/weather/moon-crescent.png
+    PROPERTIES QT_RESOURCE_ALIAS "moon-crescent.png"
+)
+set_source_files_properties(
     ${CMAKE_CURRENT_SOURCE_DIR}/skoda-boot-icon.png
     PROPERTIES QT_RESOURCE_ALIAS "skoda-boot-icon.png"
 )
@@ -25,14 +29,17 @@ qt_add_qml_module(ivi-shell
     URI IviShell
     VERSION 1.0
     QML_FILES
-        qml/Main.qml
-        qml/StatusBar.qml
-        qml/HomeScreen.qml
+        qml/DesktopPager.qml
+        qml/WallpaperPage.qml
+        qml/HomeDock.qml
         qml/AppIcon.qml
         qml/AppGlyph.qml
         qml/AppStage.qml
         qml/WeatherFx.qml
         qml/GlassPanel.qml
+        qml/HomeScreen.qml
+        qml/StatusBar.qml
+        qml/Main.qml
         qml/IosIcon.qml
         qml/IosSearchField.qml
         qml/IosSegmented.qml
@@ -46,13 +53,22 @@ qt_add_qml_module(ivi-shell
         qml/ClusterNav.qml
         qml/VirtualKeyboard.qml
         qml/pinyin.js
+        qml/lunar.js
+        qml/lockDial.js
     RESOURCES
         weather.frag.qsb
         ${CMAKE_SOURCE_DIR}/assets/carplay/skoda-oem-icon.png
+        ${CMAKE_SOURCE_DIR}/assets/weather/moon-crescent.png
         skoda-boot-icon.png
 )
 
-target_link_libraries(ivi-shell PRIVATE Qt6::Quick Qt6::QuickControls2 ivi-core ivi-carplay ivi-androidauto)
+target_link_libraries(ivi-shell PRIVATE Qt6::Quick Qt6::QuickControls2 ivi-core ivi-bluetooth ivi-carplay ivi-androidauto ivi-composition)
+if(UNIX)
+    target_link_libraries(ivi-shell PRIVATE ivi-hal-input)
+endif()
+if(MSVC)
+    target_compile_options(ivi-shell PRIVATE /FS)
+endif()
 
 add_custom_command(TARGET ivi-shell POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E rm -rf "$<TARGET_FILE_DIR:ivi-shell>/apps"

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QByteArray>
 #include <QObject>
 #include <QString>
 #include <QStringList>
@@ -8,6 +9,7 @@
 #include <QVector>
 
 class WeatherService;
+class SocketCanBus;
 
 class VehicleState : public QObject {
     Q_OBJECT
@@ -55,6 +57,7 @@ class VehicleState : public QObject {
     Q_PROPERTY(qreal parkRcr READ parkRcr NOTIFY changed)
     Q_PROPERTY(qreal parkRr READ parkRr NOTIFY changed)
     Q_PROPERTY(bool parkAlert READ parkAlert NOTIFY changed)
+    Q_PROPERTY(bool canLive READ canLive NOTIFY changed)
 public:
     static constexpr int kBatteryKeepDays = 20;
     static constexpr int kBatteryHistoryMax = 20 * 24; // 20天×每小时1点
@@ -116,6 +119,7 @@ public:
     qreal parkRcr() const;
     qreal parkRr() const;
     bool parkAlert() const;
+    bool canLive() const;
 
     Q_INVOKABLE void setGear(const QString &gear);
     Q_INVOKABLE void toggleLocked();
@@ -140,13 +144,18 @@ private:
     void seedBatteryHistory();
     void trimBatteryHistory();
     void refreshBatteryRangeStats();
+    void startCan();
+    void onCanFrame(quint32 id, const QByteArray &data, bool extended);
     QVector<BatterySample> rangedBatterySamples() const;
     QVector<AlertItem> activeAlerts() const;
 
     WeatherService *m_weather = nullptr;
-    int m_speed = 36;
+    SocketCanBus *m_can = nullptr;
+    bool m_canLive = false;
+    qint64 m_canLastMs = 0;
+    int m_speed = 0;
     int m_dir = 1;
-    QString m_gear = QStringLiteral("D");
+    QString m_gear = QStringLiteral("P");
     int m_outsideTemp = 26;
     int m_coolant = 90;
     int m_fuel = 62;

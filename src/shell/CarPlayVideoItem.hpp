@@ -1,14 +1,13 @@
 #pragma once
 
-#include "CarPlaySession.hpp"
-
 #include <QImage>
 #include <QMutex>
+#include <QObject>
 #include <QQuickPaintedItem>
 
 class CarPlayVideoItem : public QQuickPaintedItem {
     Q_OBJECT
-    Q_PROPERTY(CarPlaySession *session READ session WRITE setSession NOTIFY sessionChanged)
+    Q_PROPERTY(QObject *session READ session WRITE setSession NOTIFY sessionChanged)
     Q_PROPERTY(qreal contentX READ contentX NOTIFY contentRectChanged)
     Q_PROPERTY(qreal contentY READ contentY NOTIFY contentRectChanged)
     Q_PROPERTY(qreal contentWidth READ contentWidth NOTIFY contentRectChanged)
@@ -16,8 +15,8 @@ class CarPlayVideoItem : public QQuickPaintedItem {
 public:
     explicit CarPlayVideoItem(QQuickItem *parent = nullptr);
 
-    CarPlaySession *session() const { return m_session; }
-    void setSession(CarPlaySession *session);
+    QObject *session() const { return m_session; }
+    void setSession(QObject *session);
     qreal contentX() const { return m_content.x(); }
     qreal contentY() const { return m_content.y(); }
     qreal contentWidth() const { return m_content.width(); }
@@ -38,8 +37,9 @@ private slots:
 private:
     void refreshContentRect();
     QImage snapshotFrame() const;
+    QImage readFrame() const;
 
-    CarPlaySession *m_session = nullptr;
+    QObject *m_session = nullptr;
     mutable QMutex m_mutex;
     QImage m_frame;
     QRectF m_content;

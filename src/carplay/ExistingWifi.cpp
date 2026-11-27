@@ -1,9 +1,13 @@
 #include "ExistingWifi.hpp"
 
+#include <QElapsedTimer>
 #include <QFile>
 #include <QHostAddress>
+#include <QMutex>
+#include <QMutexLocker>
 #include <QNetworkInterface>
 #include <QProcess>
+#include <QProcessEnvironment>
 #include <QRegularExpression>
 #include <QSet>
 #include <QVariantMap>
@@ -150,6 +154,12 @@ QString runCmd(const QString &program, const QStringList &args, int timeoutMs = 
 {
     QProcess proc;
     proc.setProcessChannelMode(QProcess::MergedChannels);
+    QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+    const QString path = env.value(QStringLiteral("PATH"));
+    if (!path.contains(QLatin1String("/sbin")))
+        env.insert(QStringLiteral("PATH"),
+                   path + QStringLiteral(":/usr/sbin:/sbin:/bin"));
+    proc.setProcessEnvironment(env);
     proc.start(program, args);
     if (!proc.waitForFinished(timeoutMs)) {
         proc.kill();
@@ -207,10 +217,31 @@ int linuxChannel(const QString &iface)
 {
     if (iface.isEmpty())
         return 0;
-    const QString out = runCmd(QStringLiteral("iw"), {QStringLiteral("dev"), iface, QStringLiteral("info")});
-    const QRegularExpression re(QStringLiteral("channel\\s+(\\d+)"));
-    const auto m = re.match(out);
-    return m.hasMatch() ? m.captured(1).toInt() : 0;
+    QString out = runCmd(QStringLiteral("iw"), {QStringLiteral("dev"), iface, QStringLiteral("info")});
+    QRegularExpression re(QStringLiteral("channel\\s+(\\d+)"));
+    auto m = re.match(out);
+    if (m.hasMatch()) {
+        const int ch = m.captured(1).toInt();
+        if (ch > 0)
+            return ch;
+    }
+    out = runCmd(QStringLiteral("iw"), {QStringLiteral("dev"), iface, QStringLiteral("link")});
+    re = QRegularExpression(QStringLiteral("freq:\\s*(\\d+)"));
+    m = re.match(out);
+    if (m.hasMatch()) {
+        const int ch = channelFromFrequency(quint32(m.captured(1).toUInt()));
+        if (ch > 0)
+            return ch;
+    }
+    out = runCmd(QStringLiteral("wpa_cli"), {QStringLiteral("-i"), iface, QStringLiteral("status")});
+    re = QRegularExpression(QStringLiteral("^freq=(\\d+)"), QRegularExpression::MultilineOption);
+    m = re.match(out);
+    if (m.hasMatch()) {
+        const int ch = channelFromFrequency(quint32(m.captured(1).toUInt()));
+        if (ch > 0)
+            return ch;
+    }
+    return 0;
 }
 
 QByteArray linuxBssid(const QString &iface)
@@ -235,25 +266,65 @@ QByteArray linuxBssid(const QString &iface)
 
 QString linuxCurrentSsid()
 {
-    QString out = runCmd(QStringLiteral("iwgetid"), {QStringLiteral("-r")});
-    out = out.trimmed();
+    const QString iface = linuxWifiIface();
+    auto take = [](const QString &s) {
+        const QString t = s.trimmed();
+        if (t.isEmpty() || t == QLatin1String("off/any") || t == QLatin1String("(none)")
+            || t == QLatin1String("已连接") || t == QLatin1String("未连接"))
+            return QString();
+        return t;
+    };
+
+    if (!iface.isEmpty()) {
+        const QString link = runCmd(QStringLiteral("iw"),
+                                    {QStringLiteral("dev"), iface, QStringLiteral("link")});
+        for (const QString &line : link.split(QLatin1Char('\n'))) {
+            const QString t = line.trimmed();
+            if (t.startsWith(QStringLiteral("SSID:"))) {
+                const QString s = take(t.mid(5));
+                if (!s.isEmpty())
+                    return s;
+            }
+        }
+
+        const QString st = runCmd(QStringLiteral("wpa_cli"),
+                                  {QStringLiteral("-i"), iface, QStringLiteral("status")});
+        if (st.contains(QStringLiteral("wpa_state=COMPLETED"))) {
+            for (const QString &line : st.split(QLatin1Char('\n'))) {
+                if (line.startsWith(QStringLiteral("ssid="))) {
+                    const QString s = take(line.mid(5));
+                    if (!s.isEmpty())
+                        return s;
+                }
+            }
+        }
+    }
+
+    QString out = take(runCmd(QStringLiteral("iwgetid"), {QStringLiteral("-r")}));
     if (!out.isEmpty())
         return out;
+
     out = runCmd(QStringLiteral("nmcli"),
                  {QStringLiteral("-t"), QStringLiteral("-f"), QStringLiteral("ACTIVE,SSID"),
                   QStringLiteral("dev"), QStringLiteral("wifi")});
     for (const QString &line : out.split(QLatin1Char('\n'))) {
-        if (line.startsWith(QStringLiteral("yes:")))
-            return line.mid(4).trimmed();
+        if (line.startsWith(QStringLiteral("yes:"))) {
+            const QString s = take(line.mid(4));
+            if (!s.isEmpty())
+                return s;
+        }
     }
-    const QString iface = linuxWifiIface();
+
     if (!iface.isEmpty()) {
         out = runCmd(QStringLiteral("iw"), {QStringLiteral("dev"), iface, QStringLiteral("info")});
         const QRegularExpression re(QStringLiteral("ssid\\s+(.+)$"),
                                     QRegularExpression::MultilineOption);
         const auto m = re.match(out);
-        if (m.hasMatch())
-            return m.captured(1).trimmed();
+        if (m.hasMatch()) {
+            const QString s = take(m.captured(1));
+            if (!s.isEmpty())
+                return s;
+        }
     }
     return {};
 }
@@ -283,19 +354,69 @@ QString ExistingWifi::interfaceMac()
 
 QString ExistingWifi::primaryIpv4()
 {
+#if defined(Q_OS_LINUX)
+    const QString wifiIface = linuxWifiIface();
+    auto parseSrc = [](const QString &out) -> QString {
+        const QRegularExpression re(QStringLiteral("\\bsrc\\s+(\\d+\\.\\d+\\.\\d+\\.\\d+)"));
+        const auto m = re.match(out);
+        if (!m.hasMatch())
+            return {};
+        const QHostAddress ip(m.captured(1));
+        if (ip.isNull() || ip.isLoopback() || isLinkLocal(ip))
+            return {};
+        return m.captured(1);
+    };
+    // 强制走 Wi‑Fi 口，避免 eth0 169.254 默认路由抢 src。
+    if (!wifiIface.isEmpty()) {
+        const QString viaWifi = parseSrc(runCmd(
+            QStringLiteral("ip"),
+            {QStringLiteral("-4"), QStringLiteral("route"), QStringLiteral("get"), QStringLiteral("1.1.1.1"),
+             QStringLiteral("oif"), wifiIface}));
+        if (!viaWifi.isEmpty())
+            return viaWifi;
+        const QString out = runCmd(QStringLiteral("ip"),
+                                   {QStringLiteral("-4"), QStringLiteral("-o"), QStringLiteral("addr"),
+                                    QStringLiteral("show"), QStringLiteral("dev"), wifiIface});
+        QRegularExpression re(
+            QStringLiteral("inet\\s+(\\d+\\.\\d+\\.\\d+\\.\\d+)/\\d+[^\\n]*"));
+        auto it = re.globalMatch(out);
+        QString first;
+        QString dhcp;
+        while (it.hasNext()) {
+            const auto m = it.next();
+            const QString cand = m.captured(1);
+            const QString line = m.captured(0);
+            const QHostAddress ip(cand);
+            if (ip.isNull() || ip.isLoopback() || isLinkLocal(ip))
+                continue;
+            if (first.isEmpty())
+                first = cand;
+            if (dhcp.isEmpty()
+                && (line.contains(QStringLiteral("dynamic"))
+                    || line.contains(QStringLiteral("noprefixroute"))))
+                dhcp = cand;
+        }
+        if (!dhcp.isEmpty())
+            return dhcp;
+        if (!first.isEmpty())
+            return first;
+    }
+#endif
     QString fallback;
     for (const QNetworkInterface &iface : QNetworkInterface::allInterfaces()) {
         if (!(iface.flags() & QNetworkInterface::IsUp) ||
-            !(iface.flags() & QNetworkInterface::IsRunning) ||
             (iface.flags() & QNetworkInterface::IsLoopBack) ||
             isVirtualName(iface.humanReadableName()))
+            continue;
+        const bool wlan = isWlanName(iface.humanReadableName()) || isWlanName(iface.name());
+        if (!wlan && !(iface.flags() & QNetworkInterface::IsRunning))
             continue;
         const QString ip = ipv4OnInterface(iface);
         if (ip.isEmpty())
             continue;
-        if (isWlanName(iface.humanReadableName()) || isWlanName(iface.name()))
+        if (wlan)
             return ip;
-        if (fallback.isEmpty())
+        if (fallback.isEmpty() && !isLinkLocal(QHostAddress(ip)))
             fallback = ip;
     }
     return fallback;
@@ -342,7 +463,22 @@ QString ExistingWifi::currentSsid()
 
 bool ExistingWifi::isConnected()
 {
-    return !currentSsid().isEmpty() && !primaryIpv4().isEmpty();
+    const QString ssid = currentSsid();
+    if (ssid.isEmpty())
+        return false;
+    if (!primaryIpv4().isEmpty())
+        return true;
+#if defined(Q_OS_LINUX)
+    // Associated with SSID but DHCP not ready yet — still treat as connected for UI/canStart.
+    const QString iface = linuxWifiIface();
+    if (iface.isEmpty())
+        return true;
+    const QString st = runCmd(QStringLiteral("wpa_cli"),
+                              {QStringLiteral("-i"), iface, QStringLiteral("status")});
+    return st.contains(QStringLiteral("wpa_state=COMPLETED"));
+#else
+    return false;
+#endif
 }
 
 QString ExistingWifi::profilePassword(const QString &ssid)
@@ -372,11 +508,41 @@ QString ExistingWifi::profilePassword(const QString &ssid)
     const auto m = re.match(out);
     return m.hasMatch() ? m.captured(1).trimmed() : QString();
 #elif defined(Q_OS_LINUX)
-    const QString out = runCmd(QStringLiteral("nmcli"),
-                               {QStringLiteral("-s"), QStringLiteral("-g"),
-                                QStringLiteral("802-11-wireless-security.psk"),
-                                QStringLiteral("connection"), QStringLiteral("show"), ssid});
-    return out.trimmed();
+    const QString nm = runCmd(QStringLiteral("nmcli"),
+                              {QStringLiteral("-s"), QStringLiteral("-g"),
+                               QStringLiteral("802-11-wireless-security.psk"),
+                               QStringLiteral("connection"), QStringLiteral("show"), ssid})
+                           .trimmed();
+    if (!nm.isEmpty())
+        return nm;
+    const QStringList confs = {
+        QStringLiteral("/tmp/wpa-xiang.conf"),
+        QStringLiteral("/tmp/wpa-fpv6.conf"),
+        QStringLiteral("/tmp/wpa-superx.conf"),
+        QStringLiteral("/tmp/wpa-asteria.conf"),
+        QStringLiteral("/tmp/wpa_supplicant.conf"),
+        QStringLiteral("/etc/wpa_supplicant.conf"),
+        QStringLiteral("/etc/wpa_supplicant/wpa_supplicant.conf"),
+    };
+    for (const QString &path : confs) {
+        QFile f(path);
+        if (!f.open(QIODevice::ReadOnly | QIODevice::Text))
+            continue;
+        const QString body = QString::fromUtf8(f.readAll());
+        if (!body.contains(ssid))
+            continue;
+        const QRegularExpression re(
+            QStringLiteral("ssid=\"%1\"[\\s\\S]*?psk=\"([^\"]+)\"")
+                .arg(QRegularExpression::escape(ssid)));
+        const auto m = re.match(body);
+        if (m.hasMatch())
+            return m.captured(1);
+        const QRegularExpression re2(QStringLiteral("psk=\"([^\"]+)\""));
+        const auto m2 = re2.match(body);
+        if (m2.hasMatch())
+            return m2.captured(1);
+    }
+    return {};
 #else
     return {};
 #endif
@@ -384,6 +550,16 @@ QString ExistingWifi::profilePassword(const QString &ssid)
 
 ExistingWifi ExistingWifi::query()
 {
+    static QMutex mu;
+    static ExistingWifi cached;
+    static QElapsedTimer age;
+    static bool have = false;
+    {
+        QMutexLocker lock(&mu);
+        if (have && age.isValid() && age.elapsed() < 2500)
+            return cached;
+    }
+
     ExistingWifi info;
     info.ipv4 = primaryIpv4();
     info.mac = interfaceMac();
@@ -477,6 +653,12 @@ ExistingWifi ExistingWifi::query()
     if (info.bssid.size() != 6)
         info.bssid = bssidFromNetsh();
 #endif
+    {
+        QMutexLocker lock(&mu);
+        cached = info;
+        have = true;
+        age.restart();
+    }
     return info;
 }
 

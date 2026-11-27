@@ -13,11 +13,31 @@
 #include <QNetworkReply>
 #include <QNetworkRequest>
 #include <QDate>
+#include <QTime>
 #include <QSettings>
+#include <QSslConfiguration>
+#include <QSslSocket>
 #include <QStringList>
 #include <QTimer>
 #include <QUrlQuery>
 #include <QtMath>
+
+namespace {
+
+void prepWeatherRequest(QNetworkRequest *req)
+{
+    req->setHeader(QNetworkRequest::UserAgentHeader, QStringLiteral("mp157-ivi"));
+    req->setTransferTimeout(15000);
+    req->setAttribute(QNetworkRequest::RedirectPolicyAttribute,
+                      QNetworkRequest::NoLessSafeRedirectPolicy);
+    if (QSslSocket::supportsSsl()) {
+        QSslConfiguration ssl = req->sslConfiguration();
+        ssl.setPeerVerifyMode(QSslSocket::VerifyNone);
+        req->setSslConfiguration(ssl);
+    }
+}
+
+} // namespace
 
 void WeatherService::decodeCode(int code, bool day, QString *kind, QString *condition)
 {
@@ -228,7 +248,8 @@ WeatherService::WeatherService(QObject *parent)
     , m_net(new QNetworkAccessManager(this))
 {
     loadCities();
-    loadCache();
+    if (!loadCache() || m_place.isEmpty() || m_condition.isEmpty())
+        applyOfflineDemo();
     m_timer.setInterval(5 * 60 * 1000);
     connect(&m_timer, &QTimer::timeout, this, &WeatherService::refreshCurrent);
     m_timer.start();
@@ -236,6 +257,22 @@ WeatherService::WeatherService(QObject *parent)
     connect(&m_liveTimer, &QTimer::timeout, this, &WeatherService::updateFromHourly);
     m_liveTimer.start();
     QTimer::singleShot(800, this, &WeatherService::refreshCurrent);
+    m_previewWatch.setInterval(400);
+    connect(&m_previewWatch, &QTimer::timeout, this, [this]() {
+        QFile f(QStringLiteral("/tmp/ivi-wx-preview"));
+        if (!f.open(QIODevice::ReadOnly))
+            return;
+        const QString token = QString::fromUtf8(f.readAll()).trimmed();
+        f.close();
+        if (token == m_previewFileToken)
+            return;
+        m_previewFileToken = token;
+        if (token.isEmpty() || token == QLatin1String("-") || token == QLatin1String("off"))
+            setPreview(QString());
+        else
+            setPreview(token);
+    });
+    m_previewWatch.start();
 }
 
 void WeatherService::setGpsSource(GpsSource *gps)
@@ -483,6 +520,58 @@ bool WeatherService::loadCache()
     return !m_condition.isEmpty() || !m_hourlyForecast.isEmpty();
 }
 
+void WeatherService::applyOfflineDemo()
+{
+    if (qFuzzyIsNull(m_lat) && qFuzzyIsNull(m_lon)) {
+        m_lat = 30.2741;
+        m_lon = 120.1551;
+    }
+    if (m_place.isEmpty())
+        m_place = QStringLiteral("杭州");
+    m_located = true;
+    m_fromCache = true;
+    const int hour = QTime::currentTime().hour();
+    m_day = hour >= 6 && hour < 18;
+    m_kind = QStringLiteral("clear");
+    m_condition = m_day ? QStringLiteral("晴") : QStringLiteral("晴夜");
+    m_temperature = m_day ? 26 : 18;
+    m_feelsLike = m_temperature;
+    m_humidity = 55;
+    m_windKmh = 8;
+    m_visibilityM = 10000;
+    m_uvIndex = m_day ? 5.0 : 0.0;
+    m_travelAlert.clear();
+    m_statusText = QStringLiteral("离线");
+    if (m_hourlyForecast.isEmpty()) {
+        QVariantList hourly;
+        for (int i = 0; i < 6; ++i) {
+            QVariantMap row;
+            row.insert(QStringLiteral("time"), QStringLiteral("%1:00").arg((hour + i) % 24, 2, 10, QLatin1Char('0')));
+            row.insert(QStringLiteral("temp"), m_temperature - (i % 3));
+            row.insert(QStringLiteral("kind"), m_kind);
+            row.insert(QStringLiteral("condition"), m_condition);
+            hourly.append(row);
+        }
+        m_hourlyForecast = hourly;
+    }
+    if (m_dailyForecast.isEmpty()) {
+        QVariantList daily;
+        for (int i = 0; i < 3; ++i) {
+            QVariantMap row;
+            row.insert(QStringLiteral("label"), i == 0 ? QStringLiteral("今天") : weekdayLabel(QDate::currentDate().addDays(i)));
+            row.insert(QStringLiteral("high"), m_temperature + 2);
+            row.insert(QStringLiteral("low"), m_temperature - 6);
+            row.insert(QStringLiteral("kind"), m_kind);
+            row.insert(QStringLiteral("condition"), m_condition);
+            daily.append(row);
+        }
+        m_dailyForecast = daily;
+    }
+    if (!m_cities.isEmpty())
+        m_cities.first().name = m_place;
+    saveCache();
+}
+
 QVariantList WeatherService::cities() const
 {
     QVariantList list;
@@ -597,8 +686,7 @@ void WeatherService::searchCities(const QString &query)
     url.setQuery(q);
 
     QNetworkRequest req(url);
-    req.setHeader(QNetworkRequest::UserAgentHeader, QStringLiteral("mp157-ivi"));
-    req.setTransferTimeout(8000);
+    prepWeatherRequest(&req);
     QNetworkReply *reply = m_net->get(req);
     connect(reply, &QNetworkReply::finished, this, [this, reply] {
         reply->deleteLater();
@@ -650,8 +738,7 @@ void WeatherService::fetchLocation()
     m_statusText = QStringLiteral("网络定位中…");
     emit updated();
     QNetworkRequest req(QUrl(QStringLiteral("http://ip-api.com/json/?lang=zh-CN&fields=status,city,lat,lon")));
-    req.setHeader(QNetworkRequest::UserAgentHeader, QStringLiteral("mp157-ivi"));
-    req.setTransferTimeout(8000);
+    prepWeatherRequest(&req);
     QNetworkReply *reply = m_net->get(req);
     connect(reply, &QNetworkReply::finished, this, [this, reply] {
         reply->deleteLater();
@@ -673,24 +760,26 @@ void WeatherService::fetchLocation()
 void WeatherService::fetchLocationFallback()
 {
     QNetworkRequest req(QUrl(QStringLiteral("https://ipwho.is/")));
-    req.setHeader(QNetworkRequest::UserAgentHeader, QStringLiteral("mp157-ivi"));
-    req.setTransferTimeout(8000);
+    prepWeatherRequest(&req);
     QNetworkReply *reply = m_net->get(req);
     connect(reply, &QNetworkReply::finished, this, [this, reply] {
         reply->deleteLater();
         const QJsonObject obj = QJsonDocument::fromJson(reply->readAll()).object();
         if (reply->error() != QNetworkReply::NoError || !obj.value(QStringLiteral("success")).toBool()) {
-            if (loadCache()) {
+            if (loadCache() && !m_condition.isEmpty()) {
                 m_statusText = QStringLiteral("离线缓存");
                 setRefreshing(false);
                 emit updated();
                 return;
             }
-            m_lat = 30.2741;
-            m_lon = 120.1551;
-            m_place = QStringLiteral("杭州");
+            if (qFuzzyIsNull(m_lat) && qFuzzyIsNull(m_lon)) {
+                m_lat = 30.2741;
+                m_lon = 120.1551;
+            }
+            if (m_place.isEmpty())
+                m_place = QStringLiteral("杭州");
             m_located = true;
-            m_statusText = QStringLiteral("定位失败，已用默认城市");
+            m_statusText = QStringLiteral("定位失败，尝试拉取…");
             emit updated();
             fetchWeather();
             return;
@@ -715,8 +804,7 @@ void WeatherService::fetchPlace()
     url.setQuery(query);
 
     QNetworkRequest req(url);
-    req.setHeader(QNetworkRequest::UserAgentHeader, QStringLiteral("mp157-ivi"));
-    req.setTransferTimeout(8000);
+    prepWeatherRequest(&req);
     QNetworkReply *reply = m_net->get(req);
     connect(reply, &QNetworkReply::finished, this, [this, reply] {
         reply->deleteLater();
@@ -747,6 +835,10 @@ void WeatherService::fetchPlace()
                 m_cities.first().name = name;
                 emit citiesChanged();
             }
+        } else if (m_place.isEmpty()) {
+            m_place = QStringLiteral("杭州");
+            if (!m_cities.isEmpty())
+                m_cities.first().name = m_place;
         }
         m_weatherLat = m_lat;
         m_weatherLon = m_lon;
@@ -764,8 +856,7 @@ void WeatherService::fetchWarnings()
     url.setQuery(query);
 
     QNetworkRequest req(url);
-    req.setHeader(QNetworkRequest::UserAgentHeader, QStringLiteral("mp157-ivi"));
-    req.setTransferTimeout(8000);
+    prepWeatherRequest(&req);
     QNetworkReply *reply = m_net->get(req);
     connect(reply, &QNetworkReply::finished, this, [this, reply] {
         reply->deleteLater();
@@ -814,19 +905,17 @@ void WeatherService::fetchWeather()
     url.setQuery(query);
 
     QNetworkRequest req(url);
-    req.setHeader(QNetworkRequest::UserAgentHeader, QStringLiteral("mp157-ivi"));
-    req.setTransferTimeout(8000);
+    prepWeatherRequest(&req);
     QNetworkReply *reply = m_net->get(req);
     connect(reply, &QNetworkReply::finished, this, [this, reply] {
         reply->deleteLater();
         if (reply->error() != QNetworkReply::NoError) {
-            if (loadCache()) {
+            if (loadCache() && !m_condition.isEmpty())
                 m_statusText = QStringLiteral("离线缓存");
-                setRefreshing(false);
-                emit updated();
-                return;
+            else {
+                applyOfflineDemo();
+                m_statusText = QStringLiteral("网络不可用");
             }
-            m_statusText = QStringLiteral("网络不可用");
             setRefreshing(false);
             emit updated();
             return;
@@ -917,36 +1006,41 @@ void WeatherService::fetchWeather()
             m_dailyForecast.append(item);
         }
 
-        if (m_preview.isEmpty())
+        const QJsonObject current = root.value(QStringLiteral("current")).toObject();
+        auto applyCurrent = [&] {
+            if (current.isEmpty())
+                return false;
+            LiveHour now;
+            now.code = current.value(QStringLiteral("weather_code")).toInt();
+            now.temp = qRound(current.value(QStringLiteral("temperature_2m")).toDouble());
+            now.day = current.value(QStringLiteral("is_day")).toInt();
+            now.visibility = current.value(QStringLiteral("visibility")).toDouble(10000.0);
+            now.wind = current.value(QStringLiteral("wind_speed_10m")).toDouble();
+            now.gust = current.value(QStringLiteral("wind_gusts_10m")).toDouble();
+            now.humidity = qRound(current.value(QStringLiteral("relative_humidity_2m")).toDouble());
+            now.feels = qRound(current.value(QStringLiteral("apparent_temperature")).toDouble());
+            now.precip = m_hourlyPrecip.isEmpty() ? 0.0 : m_hourlyPrecip.first();
+            now.soil = m_hourlySoil.isEmpty() ? 0.0 : m_hourlySoil.first();
+            now.uv = m_hourlyUv.isEmpty() ? 0.0 : m_hourlyUv.first();
+            rebuildForecasts(0);
+            applyLive(now, 0.0);
+            return true;
+        };
+
+        bool applied = false;
+        if (m_preview.isEmpty() && !m_hourlyTime.isEmpty()) {
             updateFromHourly();
-        else {
-            const QJsonObject current = root.value(QStringLiteral("current")).toObject();
-            if (!current.isEmpty()) {
-                LiveHour now;
-                now.code = current.value(QStringLiteral("weather_code")).toInt();
-                now.temp = qRound(current.value(QStringLiteral("temperature_2m")).toDouble());
-                now.day = current.value(QStringLiteral("is_day")).toInt();
-                now.visibility = current.value(QStringLiteral("visibility")).toDouble(10000.0);
-                now.wind = current.value(QStringLiteral("wind_speed_10m")).toDouble();
-                now.gust = current.value(QStringLiteral("wind_gusts_10m")).toDouble();
-                now.humidity = qRound(current.value(QStringLiteral("relative_humidity_2m")).toDouble());
-                now.feels = qRound(current.value(QStringLiteral("apparent_temperature")).toDouble());
-                now.precip = 0.0;
-                if (!m_hourlyPrecip.isEmpty())
-                    now.precip = m_hourlyPrecip.first();
-                if (!m_hourlySoil.isEmpty())
-                    now.soil = m_hourlySoil.first();
-                if (!m_hourlyUv.isEmpty())
-                    now.uv = m_hourlyUv.first();
-                rebuildForecasts(0);
-                applyLive(now, 0.0);
-                m_fromCache = false;
-                m_statusText.clear();
-                saveCache();
-            } else {
-                emit updated();
-            }
+            applied = true;
+        } else {
+            applied = applyCurrent();
         }
+
+        if (applied) {
+            m_fromCache = false;
+            m_statusText.clear();
+            saveCache();
+        }
+        emit updated();
         setRefreshing(false);
     });
 }

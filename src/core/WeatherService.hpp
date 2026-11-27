@@ -106,6 +106,7 @@ private:
     void fetchWarnings();
     void saveCache() const;
     bool loadCache();
+    void applyOfflineDemo();
     void applyLive(const LiveHour &now, double precipPrev2h);
     void updateFromHourly();
     void rebuildForecasts(int currentIndex);
@@ -178,4 +179,6 @@ private:
     bool m_refreshing = false;
     bool m_fromCache = false;
     QString m_statusText;
+    QTimer m_previewWatch;
+    QString m_previewFileToken;
 };

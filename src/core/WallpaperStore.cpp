@@ -3,12 +3,15 @@
 #include <QCoreApplication>
 #include <QDateTime>
 #include <QDir>
+#include <QDirIterator>
 #include <QFile>
 #include <QFileInfo>
 #include <QImage>
+#include <QImageReader>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QSet>
 #include <QSettings>
 #include <QUrl>
 
@@ -55,6 +58,16 @@ QVariantList WallpaperStore::items() const
     return m_items;
 }
 
+int WallpaperStore::customCount() const
+{
+    int n = 0;
+    for (const QVariant &value : m_items) {
+        if (value.toMap().value(QStringLiteral("custom")).toBool())
+            ++n;
+    }
+    return n;
+}
+
 bool WallpaperStore::darkBackdrop() const
 {
     return m_darkBackdrop;
@@ -76,29 +89,60 @@ QString WallpaperStore::picturesDir() const
 QVariantList WallpaperStore::pickableImages() const
 {
     QVariantList list;
-    const QStringList roots = {
+    QStringList roots = {
         picturesDir(),
         QDir(QCoreApplication::applicationDirPath()).filePath(QStringLiteral("media/inbox")),
     };
+#ifndef Q_OS_WIN
+    const QString user = QString::fromLocal8Bit(qgetenv("USER"));
+    const QStringList mountBases = {
+        QStringLiteral("/media/") + user,
+        QStringLiteral("/run/media/") + user,
+        QStringLiteral("/mnt"),
+    };
+    for (const QString &baseMount : mountBases) {
+        QDir dir(baseMount);
+        if (!dir.exists())
+            continue;
+        const auto mounts = dir.entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot);
+        for (const QFileInfo &info : mounts)
+            roots.push_back(info.absoluteFilePath());
+    }
+#endif
     QStringList filters = {
         QStringLiteral("*.jpg"),  QStringLiteral("*.jpeg"), QStringLiteral("*.png"),
         QStringLiteral("*.webp"), QStringLiteral("*.bmp"),  QStringLiteral("*.gif"),
         QStringLiteral("*.JPG"),  QStringLiteral("*.JPEG"), QStringLiteral("*.PNG"),
         QStringLiteral("*.WEBP"), QStringLiteral("*.BMP"),  QStringLiteral("*.GIF"),
     };
+    QSet<QString> seen;
+    auto addFile = [&](const QFileInfo &info) {
+        if (!isImageSuffix(info.suffix()))
+            return;
+        const QString abs = info.absoluteFilePath();
+        if (seen.contains(abs))
+            return;
+        seen.insert(abs);
+        QVariantMap item;
+        item.insert(QStringLiteral("name"), info.fileName());
+        item.insert(QStringLiteral("path"), abs);
+        item.insert(QStringLiteral("url"), fileUrl(abs));
+        list.push_back(item);
+    };
+    const QString pictures = picturesDir();
+    const QString inbox =
+        QDir(QCoreApplication::applicationDirPath()).filePath(QStringLiteral("media/inbox"));
     for (const QString &root : roots) {
-        QDir dir(root);
-        if (!dir.exists())
+        if (!QDir(root).exists())
             continue;
-        const QFileInfoList files = dir.entryInfoList(filters, QDir::Files, QDir::Time);
-        for (const QFileInfo &info : files) {
-            if (!isImageSuffix(info.suffix()))
-                continue;
-            QVariantMap item;
-            item.insert(QStringLiteral("name"), info.fileName());
-            item.insert(QStringLiteral("path"), info.absoluteFilePath());
-            item.insert(QStringLiteral("url"), fileUrl(info.absoluteFilePath()));
-            list.push_back(item);
+        const bool shallow = (root == pictures || root == inbox);
+        QDirIterator it(root, filters, QDir::Files,
+                        shallow ? QDirIterator::NoIteratorFlags : QDirIterator::Subdirectories);
+        int count = 0;
+        while (it.hasNext() && count < 80) {
+            it.next();
+            addFile(it.fileInfo());
+            ++count;
         }
     }
     return list;
@@ -136,6 +180,28 @@ bool WallpaperStore::removeCustom(const QString &path)
     return true;
 }
 
+bool WallpaperStore::imageIsDark(const QString &filePath)
+{
+    QImageReader reader(filePath);
+    reader.setAutoTransform(true);
+    reader.setScaledSize(QSize(64, 36));
+    const QImage sample = reader.read().convertToFormat(QImage::Format_RGB32);
+    if (sample.isNull())
+        return true;
+    qint64 sum = 0;
+    int count = 0;
+    const int y0 = sample.height() * 2 / 3;
+    for (int y = y0; y < sample.height(); ++y) {
+        const QRgb *line = reinterpret_cast<const QRgb *>(sample.constScanLine(y));
+        for (int x = 0; x < sample.width(); ++x) {
+            const QRgb c = line[x];
+            sum += qRed(c) * 299 + qGreen(c) * 587 + qBlue(c) * 114;
+            ++count;
+        }
+    }
+    return count > 0 ? (sum / count) < 140000 : true;
+}
+
 void WallpaperStore::reload()
 {
     QVariantList list;
@@ -152,6 +218,7 @@ void WallpaperStore::reload()
             item.insert(QStringLiteral("name"), obj.value(QStringLiteral("name")).toString());
             item.insert(QStringLiteral("path"), fileUrl(filePath));
             item.insert(QStringLiteral("custom"), false);
+            item.insert(QStringLiteral("dark"), imageIsDark(filePath));
             list.push_back(item);
         }
     }
@@ -162,10 +229,13 @@ void WallpaperStore::reload()
         QDir::Files, QDir::Time);
     int index = 1;
     for (const QFileInfo &info : customFiles) {
+        if (index > kMaxCustom)
+            break;
         QVariantMap item;
-        item.insert(QStringLiteral("name"), QStringLiteral("上传 %1").arg(index++));
+        item.insert(QStringLiteral("name"), QStringLiteral("自定义%1").arg(index++));
         item.insert(QStringLiteral("path"), fileUrl(info.absoluteFilePath()));
         item.insert(QStringLiteral("custom"), true);
+        item.insert(QStringLiteral("dark"), imageIsDark(info.absoluteFilePath()));
         list.push_back(item);
     }
 
@@ -176,7 +246,10 @@ void WallpaperStore::reload()
 void WallpaperStore::setCurrent(const QString &filePath)
 {
     const QString url = fileUrl(filePath);
-    QSettings().setValue(QStringLiteral("wallpaper"), filePath);
+    QSettings s;
+    s.remove(QStringLiteral("wallpaper"));
+    s.setValue(QStringLiteral("wallpaper"), filePath);
+    s.sync();
     if (url == m_current)
         return;
     m_current = url;
@@ -186,26 +259,8 @@ void WallpaperStore::setCurrent(const QString &filePath)
 
 void WallpaperStore::refreshBackdrop()
 {
-    bool dark = true;
     const QString local = QUrl(m_current).isLocalFile() ? QUrl(m_current).toLocalFile() : m_current;
-    QImage image(local);
-    if (!image.isNull()) {
-        const QImage sample = image.scaled(48, 48, Qt::IgnoreAspectRatio, Qt::SmoothTransformation)
-                                  .convertToFormat(QImage::Format_RGB32);
-        qint64 sum = 0;
-        int count = 0;
-        const int y0 = sample.height() * 2 / 3;
-        for (int y = y0; y < sample.height(); ++y) {
-            const QRgb *line = reinterpret_cast<const QRgb *>(sample.constScanLine(y));
-            for (int x = 0; x < sample.width(); ++x) {
-                const QRgb c = line[x];
-                sum += qRed(c) * 299 + qGreen(c) * 587 + qBlue(c) * 114;
-                ++count;
-            }
-        }
-        if (count > 0)
-            dark = (sum / count) < 140000;
-    }
+    const bool dark = imageIsDark(local);
     if (m_darkBackdrop == dark)
         return;
     m_darkBackdrop = dark;
@@ -214,14 +269,17 @@ void WallpaperStore::refreshBackdrop()
 
 bool WallpaperStore::copyIn(const QString &sourcePath)
 {
+    if (customCount() >= kMaxCustom)
+        return false;
     const QString suffix = QFileInfo(sourcePath).suffix().toLower();
     if (!isImageSuffix(suffix))
+        return false;
+    if (!QFile::exists(sourcePath))
         return false;
     const QString dest = QDir(m_userDir).filePath(
         QStringLiteral("upload-%1.%2").arg(QDateTime::currentMSecsSinceEpoch()).arg(suffix));
     if (!QFile::copy(sourcePath, dest))
         return false;
     reload();
-    setCurrent(dest);
     return true;
 }

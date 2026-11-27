@@ -8,6 +8,9 @@ Item {
     property var copyList: []
     property string sheetName: ""
     property bool sheetPlayable: false
+    property string previewUrl: ""
+    property string previewName: ""
+    property string previewPath: ""
 
     function showCopy(name) {
         sheetName = ""
@@ -23,6 +26,19 @@ Item {
     function hideSheets() {
         sheetName = ""
         copyName = ""
+    }
+
+    function showPreview(name, url, path) {
+        hideSheets()
+        previewName = name
+        previewUrl = url
+        previewPath = path
+    }
+
+    function hidePreview() {
+        previewUrl = ""
+        previewName = ""
+        previewPath = ""
     }
 
     Rectangle {
@@ -272,6 +288,8 @@ Item {
                                     FileBrowser.enter(modelData.name)
                                 else if (modelData.playable)
                                     FileBrowser.openEntry(modelData.name)
+                                else if (modelData.kind === "image" && modelData.url)
+                                    root.showPreview(modelData.name, modelData.url, modelData.path)
                                 else
                                     root.showSheet(modelData.name, false)
                             }
@@ -510,6 +528,93 @@ Item {
                     }
                     onClicked: root.hideSheets()
                 }
+            }
+        }
+    }
+
+    Rectangle {
+        anchors.fill: parent
+        visible: root.previewUrl.length > 0
+        color: "#E6000000"
+        z: 30
+        MouseArea {
+            anchors.fill: parent
+            onClicked: root.hidePreview()
+        }
+
+        Image {
+            anchors.fill: parent
+            anchors.margins: 24
+            anchors.bottomMargin: 88
+            source: root.previewUrl
+            fillMode: Image.PreserveAspectFit
+            asynchronous: true
+            cache: false
+            MouseArea { anchors.fill: parent }
+        }
+
+        Text {
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.bottom: parent.bottom
+            anchors.bottomMargin: 56
+            anchors.margins: 16
+            elide: Text.ElideMiddle
+            horizontalAlignment: Text.AlignHCenter
+            text: root.previewName
+            color: "#F2FFFFFF"
+            font.pixelSize: 14
+        }
+
+        Row {
+            anchors.horizontalCenter: parent.horizontalCenter
+            anchors.bottom: parent.bottom
+            anchors.bottomMargin: 12
+            spacing: 12
+
+            IosPressable {
+                width: 120
+                height: 40
+                Rectangle {
+                    anchors.fill: parent
+                    radius: 20
+                    color: "#33FFFFFF"
+                }
+                Text {
+                    anchors.centerIn: parent
+                    text: "设为壁纸"
+                    color: "#FFFFFF"
+                    font.pixelSize: 15
+                }
+                onClicked: {
+                    if (WallpaperStore.importFrom(root.previewPath)) {
+                        var items = WallpaperStore.items
+                        for (var i = 0; i < items.length; ++i) {
+                            if (items[i].custom) {
+                                WallpaperStore.select(items[i].path)
+                                break
+                            }
+                        }
+                    }
+                    root.hidePreview()
+                }
+            }
+
+            IosPressable {
+                width: 88
+                height: 40
+                Rectangle {
+                    anchors.fill: parent
+                    radius: 20
+                    color: "#33FFFFFF"
+                }
+                Text {
+                    anchors.centerIn: parent
+                    text: "关闭"
+                    color: "#FFFFFF"
+                    font.pixelSize: 15
+                }
+                onClicked: root.hidePreview()
             }
         }
     }

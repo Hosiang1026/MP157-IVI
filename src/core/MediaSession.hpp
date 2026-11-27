@@ -1,5 +1,7 @@
 #pragma once
 
+#include "LocalAudioBackend.hpp"
+
 #include <QObject>
 #include <QString>
 #include <QStringList>
@@ -122,4 +124,5 @@ private:
     QString m_remoteTitle;
     QString m_remoteArtist;
     QTimer m_timer;
+    LocalAudioBackend m_pcm;
 };

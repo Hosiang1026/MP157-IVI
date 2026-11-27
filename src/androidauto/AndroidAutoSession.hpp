@@ -7,9 +7,6 @@
 #include <QTimer>
 #include <QVariantMap>
 
-class GpsSource;
-class VehicleState;
-
 class AndroidAutoSession : public QObject {
     Q_OBJECT
     Q_PROPERTY(QString status READ status NOTIFY statusChanged)
@@ -26,8 +23,7 @@ class AndroidAutoSession : public QObject {
 public:
     explicit AndroidAutoSession(QObject *parent = nullptr);
 
-    void setGpsSource(GpsSource *gps);
-    void setVehicleState(VehicleState *vehicle);
+    void applySensors(const QVariantMap &sensors);
 
     QString status() const { return m_status; }
     QString detail() const { return m_detail; }
@@ -70,12 +66,10 @@ private:
     void openDemoProjection();
     void closeSession();
     void onPoll();
-    void refreshSensors();
+    void rebuildSensorSummary();
 
     AoapTransport m_aoap;
     QTimer m_poll;
-    GpsSource *m_gps = nullptr;
-    VehicleState *m_vehicle = nullptr;
     QString m_status;
     QString m_detail;
     QString m_sensorSummary;

@@ -60,46 +60,19 @@ Item {
             GradientStop {
                 position: 0.0
                 color: root.palette.top
-                Behavior on color { ColorAnimation { duration: 700 } }
+                Behavior on color { ColorAnimation { duration: 120 } }
             }
             GradientStop {
                 position: 0.45
                 color: root.palette.mid
-                Behavior on color { ColorAnimation { duration: 700 } }
+                Behavior on color { ColorAnimation { duration: 120 } }
             }
             GradientStop {
                 position: 1.0
                 color: root.palette.bottom
-                Behavior on color { ColorAnimation { duration: 700 } }
+                Behavior on color { ColorAnimation { duration: 120 } }
             }
         }
-    }
-
-    Rectangle {
-        anchors.horizontalCenter: parent.horizontalCenter
-        anchors.top: parent.top
-        anchors.topMargin: -80
-        width: parent.width * 1.2
-        height: parent.height * 0.55
-        radius: width / 2
-        opacity: Weather.day ? 0.18 : 0.08
-        gradient: Gradient {
-            GradientStop { position: 0.0; color: Weather.day ? "#FFFFFF" : "#6EA8FF" }
-            GradientStop { position: 1.0; color: "transparent" }
-        }
-    }
-
-    Rectangle {
-        anchors.right: parent.right
-        anchors.rightMargin: -60
-        anchors.top: parent.top
-        anchors.topMargin: 40
-        width: 220
-        height: 220
-        radius: 110
-        visible: Weather.kind === "clear" && Weather.day
-        opacity: 0.22
-        color: "#FFE566"
     }
 
     Column {
@@ -255,6 +228,71 @@ Item {
                         color: "#FFD60A"
                         font.pixelSize: 14
                         wrapMode: Text.WordWrap
+                    }
+
+                    Rectangle {
+                        x: 12
+                        width: parent.width - 24
+                        height: previewCol.height + 24
+                        radius: 16
+                        color: root.glass
+                        border.color: "#22FFFFFF"
+                        border.width: 1
+                        Column {
+                            id: previewCol
+                            x: 12
+                            y: 12
+                            width: parent.width - 24
+                            spacing: 8
+                            Text {
+                                text: "首页特效预览" + (Weather.preview.length ? (" · " + Weather.condition) : "")
+                                color: root.muted
+                                font.pixelSize: 13
+                            }
+                            Flow {
+                                width: parent.width
+                                spacing: 8
+                                Repeater {
+                                    model: [
+                                        { n: "实际", m: "" },
+                                        { n: "晴", m: "clear" },
+                                        { n: "晴夜", m: "night" },
+                                        { n: "雾", m: "fog" },
+                                        { n: "霾", m: "haze" },
+                                        { n: "沙尘", m: "dust" },
+                                        { n: "小雨", m: "rain" },
+                                        { n: "中雨", m: "rainMid" },
+                                        { n: "暴雨", m: "rainHard" },
+                                        { n: "雷雨", m: "thunder" },
+                                        { n: "积水", m: "ponding" },
+                                        { n: "小雪", m: "snow" },
+                                        { n: "大雪", m: "snowHard" },
+                                        { n: "暴雪", m: "blizzard" },
+                                        { n: "台风", m: "typhoon" }
+                                    ]
+                                    delegate: Rectangle {
+                                        required property var modelData
+                                        width: chipTxt.implicitWidth + 20
+                                        height: 32
+                                        radius: 16
+                                        color: Weather.preview === modelData.m ? root.chipOn : root.chipOff
+                                        border.width: 1
+                                        border.color: "#33FFFFFF"
+                                        Text {
+                                            id: chipTxt
+                                            anchors.centerIn: parent
+                                            text: modelData.n
+                                            color: root.ink
+                                            font.pixelSize: 13
+                                        }
+                                        MouseArea {
+                                            anchors.fill: parent
+                                            onClicked: Weather.setPreview(modelData.m)
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
 
                     Rectangle {

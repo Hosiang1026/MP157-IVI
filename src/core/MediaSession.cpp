@@ -15,13 +15,6 @@
 #include <QVariantMap>
 #include <QtEndian>
 
-#ifdef Q_OS_WIN
-#include <windows.h>
-#include <mmsystem.h>
-#elif defined(IVI_HAVE_ALSA)
-#include <alsa/asoundlib.h>
-#endif
-
 namespace {
 
 const QStringList kColors = {
@@ -66,135 +59,6 @@ int wavSeconds(const QString &path)
     return qMax(1, dataSize / bytesPerSecond);
 }
 
-#ifdef Q_OS_WIN
-void mci(const QString &command)
-{
-    mciSendStringW(reinterpret_cast<const wchar_t *>(command.utf16()), nullptr, 0, nullptr);
-}
-
-QString mciStatus(const wchar_t *command)
-{
-    wchar_t buffer[64] = {};
-    mciSendStringW(command, buffer, 64, nullptr);
-    return QString::fromWCharArray(buffer);
-}
-#elif defined(IVI_HAVE_ALSA)
-struct AlsaMusic {
-    snd_pcm_t *pcm = nullptr;
-    QByteArray data;
-    int rate = 44100;
-    int channels = 2;
-    int offset = 0;
-    qreal volume = 1.0;
-
-    void closeDevice()
-    {
-        if (!pcm)
-            return;
-        snd_pcm_drop(pcm);
-        snd_pcm_close(pcm);
-        pcm = nullptr;
-    }
-
-    void clear()
-    {
-        closeDevice();
-        data.clear();
-        offset = 0;
-    }
-
-    bool loadWav(const QString &path)
-    {
-        clear();
-        QFile file(path);
-        if (!file.open(QIODevice::ReadOnly))
-            return false;
-        const QByteArray all = file.readAll();
-        if (all.size() < 44)
-            return false;
-        int bits = 16;
-        int dataSize = 0;
-        int dataPos = -1;
-        int i = 12;
-        while (i + 8 <= all.size()) {
-            const QByteArray id = all.mid(i, 4);
-            const quint32 size = qFromLittleEndian<quint32>(reinterpret_cast<const uchar *>(all.constData() + i + 4));
-            if (id == "fmt " && i + 24 <= all.size()) {
-                channels = qFromLittleEndian<quint16>(reinterpret_cast<const uchar *>(all.constData() + i + 10));
-                rate = int(qFromLittleEndian<quint32>(reinterpret_cast<const uchar *>(all.constData() + i + 12)));
-                bits = qFromLittleEndian<quint16>(reinterpret_cast<const uchar *>(all.constData() + i + 22));
-            } else if (id == "data") {
-                dataPos = i + 8;
-                dataSize = int(size);
-                break;
-            }
-            i += 8 + int(size) + int(size & 1);
-        }
-        if (dataPos < 0 || bits != 16 || channels <= 0 || rate <= 0)
-            return false;
-        data = all.mid(dataPos, qMin(dataSize, all.size() - dataPos));
-        offset = 0;
-        if (snd_pcm_open(&pcm, "default", SND_PCM_STREAM_PLAYBACK, 0) < 0) {
-            pcm = nullptr;
-            return false;
-        }
-        if (snd_pcm_set_params(pcm, SND_PCM_FORMAT_S16_LE, SND_PCM_ACCESS_RW_INTERLEAVED,
-                               unsigned(channels), unsigned(rate), 1, 100000)
-            < 0) {
-            closeDevice();
-            return false;
-        }
-        return true;
-    }
-
-    void seekMs(int ms)
-    {
-        const int frameBytes = qMax(1, channels) * 2;
-        const qint64 byte = qint64(ms) * rate * frameBytes / 1000;
-        offset = int(qBound(qint64(0), byte - (byte % frameBytes), qint64(data.size())));
-        if (pcm)
-            snd_pcm_drop(pcm), snd_pcm_prepare(pcm);
-    }
-
-    void writeMs(int ms)
-    {
-        if (!pcm || data.isEmpty() || offset >= data.size())
-            return;
-        const int frameBytes = qMax(1, channels) * 2;
-        int bytes = rate * frameBytes * ms / 1000;
-        bytes -= bytes % frameBytes;
-        bytes = qMin(bytes, data.size() - offset);
-        if (bytes <= 0)
-            return;
-        QByteArray chunk = data.mid(offset, bytes);
-        if (volume < 0.999) {
-            auto *s = reinterpret_cast<qint16 *>(chunk.data());
-            const int n = chunk.size() / 2;
-            for (int i = 0; i < n; ++i)
-                s[i] = qint16(qBound(-32768, int(s[i] * volume), 32767));
-        }
-        const char *p = chunk.constData();
-        snd_pcm_uframes_t left = snd_pcm_uframes_t(bytes / frameBytes);
-        while (left > 0) {
-            const snd_pcm_sframes_t n = snd_pcm_writei(pcm, p, left);
-            if (n == -EPIPE) {
-                snd_pcm_prepare(pcm);
-                continue;
-            }
-            if (n < 0)
-                break;
-            p += n * frameBytes;
-            left -= snd_pcm_uframes_t(n);
-        }
-        offset += bytes;
-    }
-
-    bool ended() const { return !data.isEmpty() && offset >= data.size(); }
-};
-
-AlsaMusic g_alsaMusic;
-#endif
-
 }
 
 MediaSession::MediaSession(SystemState *system, AudioFocus *audio, QObject *parent)
@@ -225,11 +89,7 @@ MediaSession::MediaSession(SystemState *system, AudioFocus *audio, QObject *pare
 
 MediaSession::~MediaSession()
 {
-#ifdef Q_OS_WIN
-    mci(QStringLiteral("close iviMusic"));
-#elif defined(IVI_HAVE_ALSA)
-    g_alsaMusic.clear();
-#endif
+    m_pcm.close();
 }
 
 bool MediaSession::playing() const
@@ -382,19 +242,9 @@ void MediaSession::play()
     }
     const int prio = (m_btActive && !m_remoteActive) ? m_audio->btPriority() : m_audio->mediaPriority();
     m_audio->request(QStringLiteral("media"), prio);
-#ifdef Q_OS_WIN
-    if (mciStatus(L"status iviMusic mode") == QStringLiteral(""))
-        openCurrent();
-    if (mciStatus(L"status iviMusic mode") != QStringLiteral("playing"))
-        mci(QStringLiteral("play iviMusic"));
-#elif defined(IVI_HAVE_ALSA)
-    if (g_alsaMusic.data.isEmpty())
-        openCurrent();
-    g_alsaMusic.seekMs(m_position * 1000);
+    m_pcm.seekMs(m_position * 1000);
     m_softMs = m_position * 1000;
-#else
-    m_softMs = m_position * 1000;
-#endif
+    m_pcm.play();
     if (!m_timer.isActive())
         m_timer.start();
     applyVolume();
@@ -406,12 +256,7 @@ void MediaSession::pause()
         m_audio->release(QStringLiteral("media"));
         return;
     }
-#ifdef Q_OS_WIN
-    mci(QStringLiteral("pause iviMusic"));
-#elif defined(IVI_HAVE_ALSA)
-    if (g_alsaMusic.pcm)
-        snd_pcm_drop(g_alsaMusic.pcm), snd_pcm_prepare(g_alsaMusic.pcm);
-#endif
+    m_pcm.pause();
     m_playing = false;
     m_timer.stop();
     emit playingChanged();
@@ -483,13 +328,9 @@ void MediaSession::seek(int seconds)
     m_position = qBound(0, seconds, qMax(0, duration() - 1));
     m_softMs = m_position * 1000;
     emit positionChanged();
-#ifdef Q_OS_WIN
-    mci(QStringLiteral("seek iviMusic to %1").arg(m_position * 1000));
+    m_pcm.seekMs(m_position * 1000);
     if (m_playing)
-        mci(QStringLiteral("play iviMusic"));
-#elif defined(IVI_HAVE_ALSA)
-    g_alsaMusic.seekMs(m_position * 1000);
-#endif
+        m_pcm.play();
 }
 
 void MediaSession::setQueue(const QVariantList &indices)
@@ -647,35 +488,17 @@ void MediaSession::savePrefs() const
 
 void MediaSession::openCurrent()
 {
-#ifdef Q_OS_WIN
-    mci(QStringLiteral("close iviMusic"));
-    if (m_tracks.isEmpty())
-        return;
-    mci(QStringLiteral("open \"%1\" type waveaudio alias iviMusic").arg(m_tracks.at(m_index).file));
-    applyVolume();
-#elif defined(IVI_HAVE_ALSA)
     m_softMs = 0;
     if (m_tracks.isEmpty())
         return;
-    g_alsaMusic.loadWav(m_tracks.at(m_index).file);
+    m_pcm.openWav(m_tracks.at(m_index).file);
     applyVolume();
-#else
-    m_softMs = 0;
-#endif
 }
 
 void MediaSession::applyVolume()
 {
-#ifdef Q_OS_WIN
     const qreal gain = m_audio->ducked() ? 0.25 : 1.0;
-    const int volume = qBound(0, qRound(m_system->volume() * gain * 1000.0), 1000);
-    mci(QStringLiteral("setaudio iviMusic volume to %1").arg(volume));
-#elif defined(IVI_HAVE_ALSA)
-    const qreal gain = m_audio->ducked() ? 0.25 : 1.0;
-    g_alsaMusic.volume = m_system->volume() * gain;
-#else
-    Q_UNUSED(this);
-#endif
+    m_pcm.setVolume(m_system->volume() * gain);
 }
 
 void MediaSession::updateSource()
@@ -697,15 +520,19 @@ void MediaSession::poll()
 {
     if (!m_playing || m_tracks.isEmpty() || m_advancing)
         return;
-#ifdef Q_OS_WIN
-    const int ms = mciStatus(L"status iviMusic position").toInt();
-    const int seconds = ms / 1000;
+    m_pcm.writeChunkMs(500);
+    int seconds = m_pcm.positionSec();
+    if (seconds <= 0) {
+        m_softMs += 500;
+        seconds = m_softMs / 1000;
+    } else {
+        m_softMs = seconds * 1000;
+    }
     if (seconds != m_position) {
         m_position = seconds;
         emit positionChanged();
     }
-    const int length = mciStatus(L"status iviMusic length").toInt();
-    if (mciStatus(L"status iviMusic mode") == QStringLiteral("stopped") && length > 0 && ms + 400 >= length) {
+    if (m_pcm.ended() || m_position >= duration()) {
         m_advancing = true;
         if (m_playMode == Single) {
             seek(0);
@@ -715,42 +542,6 @@ void MediaSession::poll()
         }
         m_advancing = false;
     }
-#elif defined(IVI_HAVE_ALSA)
-    g_alsaMusic.writeMs(500);
-    m_softMs += 500;
-    const int seconds = m_softMs / 1000;
-    if (seconds != m_position) {
-        m_position = seconds;
-        emit positionChanged();
-    }
-    if (g_alsaMusic.ended() || m_position >= duration()) {
-        m_advancing = true;
-        if (m_playMode == Single) {
-            seek(0);
-            play();
-        } else {
-            advance(1, true);
-        }
-        m_advancing = false;
-    }
-#else
-    m_softMs += 500;
-    const int seconds = m_softMs / 1000;
-    if (seconds != m_position) {
-        m_position = seconds;
-        emit positionChanged();
-    }
-    if (m_position >= duration()) {
-        m_advancing = true;
-        if (m_playMode == Single) {
-            seek(0);
-            play();
-        } else {
-            advance(1, true);
-        }
-        m_advancing = false;
-    }
-#endif
 }
 
 void MediaSession::select(int index, bool start)

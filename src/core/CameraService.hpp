@@ -11,8 +11,6 @@
 
 #include <atomic>
 
-class VehicleState;
-
 class CameraService : public QObject {
     Q_OBJECT
     Q_PROPERTY(bool active READ active NOTIFY stateChanged)
@@ -25,7 +23,7 @@ class CameraService : public QObject {
     Q_PROPERTY(QStringList devices READ devices NOTIFY devicesChanged)
     Q_PROPERTY(int recordSeconds READ recordSeconds NOTIFY stateChanged)
 public:
-    explicit CameraService(VehicleState *vehicle = nullptr, QObject *parent = nullptr);
+    explicit CameraService(QObject *parent = nullptr);
     ~CameraService() override;
 
     bool active() const { return m_active.load(); }
@@ -44,6 +42,7 @@ public:
     Q_INVOKABLE void acquire(const QString &holder);
     Q_INVOKABLE void release(const QString &holder);
     Q_INVOKABLE void dismissReverse();
+    Q_INVOKABLE void setReverseGear(bool reverse);
     Q_INVOKABLE void startRecording();
     Q_INVOKABLE void stopRecording();
     Q_INVOKABLE QVariantList listRecordings() const;
@@ -54,18 +53,15 @@ signals:
     void devicesChanged();
 
 private:
-    void onVehicleChanged();
     void ensureRunning();
     void stopCapture();
     void demoLoop();
     void pushFrame(const QImage &img);
     void setStatus(const QString &text);
-    bool openRealCapture(const QString &device);
     QString recordingsDir() const;
     void writeRecordFrame(const QImage &img);
     void finalizeAvi();
 
-    VehicleState *m_vehicle = nullptr;
     mutable QMutex m_frameMutex;
     QImage m_frame;
     QString m_status = QStringLiteral("未启动");

@@ -393,7 +393,9 @@ struct PcmOut {
         if (channelsIn <= 0)
             channelsIn = 2;
         channels = channelsIn;
-        if (snd_pcm_open(&pcm, "default", SND_PCM_STREAM_PLAYBACK, 0) < 0) {
+        const QByteArray alsaDev = qgetenv("IVI_ALSA_DEVICE");
+        const char *devName = alsaDev.isEmpty() ? "default" : alsaDev.constData();
+        if (snd_pcm_open(&pcm, devName, SND_PCM_STREAM_PLAYBACK, 0) < 0) {
             pcm = nullptr;
             return false;
         }

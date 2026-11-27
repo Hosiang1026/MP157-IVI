@@ -1,15 +1,114 @@
 # MP157-IVI
 
-STM32MP157 车机 UI 原型（Qt 6.8，1024×600）。桌面 Shell + 可安装 QML 应用 + 壁纸天气 Shader + Open-Meteo + **无线 CarPlay** / **Android Auto（有线 AOAP）** / **网络电台·播客·听书** / **流媒体音乐** / **文件管理** / **行车记录仪** / **地图瓦片**（Windows 演示）。目标部署为板端 Linux 全屏运行 `ivi-shell`。
+STM32MP157 车机 UI 原型（Qt 6.8，1024×600）。桌面 Shell + 可安装 QML 应用 + 壁纸天气 Shader + Open-Meteo + **CarPlay（无线 / 有线 USB）** / **Android Auto（有线 AOAP）** / **网络电台·播客·听书** / **流媒体音乐** / **文件管理** / **行车记录仪** / **地图瓦片**（Windows 演示）。目标部署为板端 Linux 全屏运行 `ivi-shell`。
 
-业务源码：`src/core/` + `src/carplay/` + `src/androidauto/` + `src/shell/` + `apps/` + `feed/`。
+分层：表现（`apps/` + `shell/qml`）→ 领域（`src/core/` + `src/composition/`）→ HAL（`src/hal/` + `src/bluetooth/` + `src/carplay/` + `src/androidauto/`）；板配 `board/mp157/board.env` 注入。
 
-当前版本：**v2.0.0.20261010**
+当前版本：**v3.0.0.20261125**
 
 ![v1.0.0](./screen/v1.0.0.gif)
 ![v2.0.0](./screen/v2.0.0.gif)
 
+## 当前开发板
+
+2026-11-25 本机实测。串口 `COM13` 已是 `root@100ask`。设备树型号 **100ASK YA157C v2**（`www.100ask.com`），compatible：`st,stm32mp157c-100ask-512d-v1`。
+
+### 本机连线
+
+| 本机 | 板子 |
+| --- | --- |
+| `USB-Enhanced-SERIAL CH9102 (COM13)`，`VID_1A86&PID_55D4`，序列号 `5626002453` | 调试串口，115200 8N1 |
+| `以太网 9`：ASIX AX88772C（`VID_0B95&PID_772B`，MAC `00:00:12:05:1b:36`，本机 `169.254.126.224/16`） | 网线对端是片内 `eth0`，不是这块 USB 网卡本身 |
+
+`eth0` 现为 `169.254.171.210/16`，链路 100Mbps/Full。22 端口无响应。电脑上另两块 Realtek USB 千兆网卡无链路，不属于这块板。
+
+### 系统
+
+| 项 | 值 |
+| --- | --- |
+| 内核 | Linux 5.4.31 SMP PREEMPT，2022-10-27，armv7l |
+| 系统 | Buildroot 2020.02（`2020.02-g8ad4a8c-dirty`） |
+| 主机名 | `100ask` |
+| SoC 序列号 | `002A00403032510337313835` |
+| A7 时钟 | `ck_mpu` = 650 MHz |
+| 内存 | 设备树 512MB DDR；`MemTotal` 435908 kB |
+
+### 片内
+
+| 硬件 | 实测 |
+| --- | --- |
+| CPU | 双核 Cortex-A7（`CPU part 0xc07`，rev 5）。STM32MP157 片内还有 Cortex-M4，当前 Linux 只调度这两颗 A7 |
+| GPU | Vivante，`galcore` 6.4.1.244507，`/dev/galcore`、`/dev/dri/card0` |
+| 以太网 | `5800a000.ethernet`，DWMAC4（Synopsys ID 0x42），RGMII，PHY 地址 6，接口 `eth0`，MAC `00:01:1f:2d:3e:4d` |
+| CAN | `can0`，`m_can`，时钟 62.5 MHz，状态 SLEEPING |
+| USB | `usb1` DWC OTG（480 Mbps，无设备）；`usb2` EHCI Host（480 Mbps）；`usb3` OHCI（12 Mbps） |
+| SDMMC | `mmc0` SDIO 无线网卡；`mmc1` 无卡；`mmc2` eMMC |
+| 串口 | `/dev/ttySTM0`、`/dev/ttySTM1` |
+| I2C | `i2c-0` `0x40012000`；`i2c-1` `0x40013000`（无设备）；`i2c-2` `0x5c002000` |
+| 电源 | TF-A SCMI（`ST:`，协议 v2.0）。轨：`vin` 5.0 V，`reg11` 1.1 V，`reg18` 1.8 V，`vmmc` / `usb33` / `vdd_usb` / `wifi_fixed` 3.3 V |
+| GPIO | `gpiochip0` 起，含 A–I、Z |
+| LED | `heartbeat`、`red` |
+| 按键 | `usr_button0` → KEY_A（30），`usr_button1` → KEY_ENTER（28） |
+
+### 存储
+
+eMMC 名 `S40004`，3.64 GiB。`boot0` / `boot1` / `rpmb` 各 4 MiB。
+
+| 分区 | 大小 | 挂载 |
+| --- | --- | --- |
+| `mmcblk2p1` | 2 MiB | 未挂载 |
+| `mmcblk2p2` | 32 MiB FAT | `/boot` |
+| `mmcblk2p3` | 分区 2 GiB，ext4 文件系统约 919 MiB（已用约 711 MiB） | `/` |
+
+### 板载外设
+
+| 器件 | 总线 | 接口 | 现状 |
+| --- | --- | --- | --- |
+| AMPAK AP6236 | SDIO `02D0:A9A6`，固件 `fw_bcm43436b0.bin`，NVRAM `AP6236_NVRAM_V1.0_20170117` | `wlan0`，MAC `c0:84:7d:8c:c0:8c` | UP，`169.254.99.122/16` |
+| 同模块蓝牙 | UART HCI，`BCM43430B0` | `hci0`，地址 `C0:84:7D:8C:C0:8D` | DOWN |
+| Realtek RTL8152 | USB `0bda:8152`，挂在 Hub `0424:2514`（USB2514）下 `2-1.2` | `eth1` | NO-CARRIER。EEPROM MAC 全 0，内核给了随机地址 `c2:a0:98:9b:c0:a9` |
+| WM8960 | I2C `0-001a` | 声卡 `WM8960-100ASK`，播放 SAI `4400a004`，录音 SAI `4400a024` | 已绑定 |
+| RGB 屏 | DRM `card0-DPI-1`，`stmdrmfb` | `fb0` 1024×600，16 bpp | connected |
+| 背光 | `panel-backlight` | 最大亮度 1 | 当前 1 |
+| Goodix GT911 | I2C `2-005d`，芯片 ID 911，固件版本 1060 | 输入 `event0` | 已注册。缺 `goodix_911_cfg.bin` |
+| SII902x | I2C `2-0039` | HDMI 发送器 | 驱动已探测。`/sys/class/drm` 里当前只有 DPI 连接器 |
+| FUSB302 | I2C `0-0022` | Type-C CC，角色 DRP | 已探测 |
+
+未出现：`/dev/video*`、`/dev/spidev*`、`i2c-1` 上的器件、插在 `mmc1` 上的卡、插在 OTG 上的 USB 设备。
+
+### 事故记录：eMMC 起不来（2026-11-27）
+
+**目的**：有线 CarPlay 要 USB-A 给 iPhone 供电；USB-A 无 5V，需在 TF-A 设备树打开 STPMIC1 `bst_out` / `vbus_sw`（`regulator-always-on`）。
+
+**弄坏系统的操作**：把**错误编译**的 TF-A 写进 eMMC 的 `mmcblk2boot0` / `boot1`（FSBL）。该镜像约 **237880 B**，用 `arm-none-eabi`、且几乎只开了 `STM32MP_EMMC=1`，**不是**百问网 `Makefile.sdk` 的 `trusted`/`serialboot` 产物（正常约 **241984～246080 B**）。BootROM 能起 DFU，但从 eMMC 启动会挂死。
+
+**不是根因**：改应用 / rootfs / `ivi-shell`；单纯改 DT 源码未烧录前也不会砖。
+
+**恢复**：拨码 **USB**，`J18 OTG` + **STM32CubeProgrammer**，用官方 `Buildroot_2020` 的 `Flashlayout/Buildroot_Emmc_FsblOnly.tsv`（只写 `boot1`/`boot2` 的 `tf-a-*.stm32`）。勿用本机瞎试的 `dfu-util` 当正式救砖手段。ssbl 偏移必须与板子 GPT 一致，否则会报 `0x80000 <> 0x4400`；救砖可只刷 FSBL。恢复后拨回 **EMMC**。
+
+**以后改 VBUS**：2026-11-27 实测——即便 SDK `Makefile.sdk` 编出的 trusted（246080B，DT 已加 `bst_out`/`vbus_sw` always-on）写入 boot1/boot2 后，**EMMC 仍无法启动**；已用官方 `tf-a-*.stm32`（241984B）FsblOnly 回退成功。**勿再整包替换 FSBL**。有线 CarPlay 供电改走用户态：`deploy/ivi-usb-host.sh`（解绑 fusb302 → OTG `role=host` → GPIO92 拉高 VBUS），`scripts/enable-usb-host.sh` 推板启用。
+
 ## 更新日志
+
+### v3.0.0.20261125
+
+**相对 v2.0.0：架构解耦 + 板端联调能力**
+- 定层 **3+1**：表现 / 领域 / HAL + 板配置注入（非第 4 调用层）
+- 新增 `src/hal/{display,gps,audio,camera,can,input}`：背光、NMEA 串口、本地音频/ALSA 音量、采集、SocketCAN、evdev 按键
+- 蓝牙从 `src/carplay/` 拆到 `src/bluetooth/`（`BluetoothMediaHub` / ANCS / MAP / Devices / Rfcomm / **`BluetoothPairAgent`**）
+- 新增 `src/composition/IviOrchestrator`：互斥投屏、GPS 扇出、CarPlay/AA 传感与 remote、倒车、文件→音乐、蓝牙音源接线；`main.cpp` 变薄
+- 板配：`board/mp157/board.env.example` → `board.env`；`run-ivi-shell.sh` / systemd `EnvironmentFile` 加载；设备路径经 env（`IVI_BACKLIGHT_PATH`、`IVI_GPS_DEVICE`、`IVI_ALSA_DEVICE`、`IVI_CAMERA_DEVICE`、`IVI_INPUT_DEVICE`、`IVI_CAN_*`、`IVI_ROOT`、`IVI_NAS_HOST`、`IVI_CARPLAY_AP` 等）
+- `VehicleState`：可选 `SocketCanBus`（`canLive`）；无 CAN 时仍本地模拟
+- CarPlay/AA：`applySensors` 窄口，不持 Gps/Vehicle 领域对象；VideoItem 经 `QObject*` 取帧
+- CarPlay：`linkMode` 无线(0)/有线(1)；有线走 `UsbIapTransport`（Linux USB iAP）；`softApMode` / `IVI_CARPLAY_AP`；`nightMode` 跟主题
+- 媒体互斥仅走 `AudioFocus`；Radio/Podcast/Stream 不再直接 `MediaSession::pause`
+- Shell：`DesktopPager` / `HomeDock` / `WallpaperPage`（末页选壁纸）；`WallpaperStore` 自定义最多 5 + `darkBackdrop` 自适应墨色；BlueZ 配对确认弹窗
+- `WeatherFx`：晴天太阳 / 晴夜月相轨迹（`moon-crescent.png`）；`BootSplash` Skoda 品牌开机动画
+- 板端：`deploy/ivi-early-splash*` 早期 fb 开机图；`deploy/ivi-tf-automount*` TF/exFAT → `/mnt/tf`；`FileBrowser` 识别 U 盘/exfat/ntfs
+- 有线 USB Host：`deploy/ivi-usb-host*`（OTG host + GPIO92 VBUS）；`scripts/enable-usb-host.sh`；**禁止**为 VBUS 整包刷错 TF-A（见「事故记录」）
+- 地图栈：`nas-map/` + `scripts/start-nav-stack.*`（TileServer `:8080` / OSRM `:5000` / Photon stub `:2322`）；默认瓦片 `.../data/hangzhou/{z}/{x}/{y}.png`
+- 部署：`scripts/deploy-mp157.sh`、`build-qt-arm-ya157c.sh`、`apply-update-restart.sh`；install 含 `board.env.example`、`mp157-board-check.sh`
+- 详解：[docs/架构链路与解耦改进.md](docs/架构链路与解耦改进.md)
 
 ### v2.0.0.20261010
 
@@ -18,198 +117,98 @@ STM32MP157 车机 UI 原型（Qt 6.8，1024×600）。桌面 Shell + 可安装 Q
 - 移除内置应用入口：`airplay`、`dlna`、`store`（后端 `AirPlayMirror` / `DlnaRenderer` / `feed` 安装通路仍保留）
 - 新增服务：`AndroidAutoSession`、`RadioSession`、`PodcastSession`、`StreamSession`、`NotificationSession`、`FileBrowser`、`GpsSource`、`BluetoothMediaHub`
 - 蓝牙手机通知：`BluetoothAncsClient`（ANCS）+ `BluetoothMapClient`（MAP）→ `NotificationSession` → StatusBar
-- Shell：开机 `BootSplash`、空闲 `LockScreen`、拼音 `VirtualKeyboard`、仪表导航条 `ClusterNav`、倒车雷达条；方向盘/媒体键路由电台/播客/流媒体/音乐
+- Shell：开机 `BootSplash`、空闲 `LockScreen`、拼音 `VirtualKeyboard`、仪表导航条 `ClusterNav`、倒车雷达条
 - CarPlay 与 Android Auto 互斥；天气/CarPlay 可接 `GpsSource`；音乐支持蓝牙音源 + Subsonic/Jellyfin
 - Linux：`ivi-shell.log` 轮转 + systemd READY/WATCHDOG
 
-**工程与入口**
-- Qt 6.8 / C++17：`src/core`、`src/carplay`、`src/androidauto`、`src/shell`、`apps`、`feed`、`assets`、`scripts`、`docs`
-- `main.cpp` 注册单例：`SystemState`、`UpdateService`、`AudioFocus`、`Weather`、`VehicleState`、`CameraService`、`MediaSession`、`BluetoothMediaHub`、`NavSession`、`MapTiles`、`CallSession`、`NotificationSession`、`RadioSession`、`PodcastSession`、`StreamSession`、`FileBrowser`、`GpsSource`、`AppCatalog`、`WallpaperStore`、`CarPlaySession`、`AndroidAutoSession`、`AirPlayMirror`、`DlnaRenderer`
-- 注册类型：`VideoScreen`、`CarPlayVideoItem`、`AirPlayVideoItem`、`DlnaVideoItem`、`CameraVideoItem`
+**工程与入口（v2 基线；v3 见上节）**
+- Qt 6.8 / C++17；单例仍由 `main.cpp` 创建并注册到 `Ivi.Services`
 - ImageProvider：`image://carplay`、`image://dlna`
-- Linux 预置 `QT_QPA_EGLFS_PHYSICAL_*`、`QT_QPA_FB_FORCE_FULLSCREEN`；Win 字体 YaHei UI，Linux 优先 Noto Sans CJK；`QQuickStyle` Basic；组织名 MP157 / 应用名 ivi-shell
 
-**Shell UI**
-- `Main.qml`：壁纸 + `WeatherFx` + `StatusBar` + 多任务抽屉 + `HomeScreen` / `AppStage`；亮度遮罩；Linux 全屏
-- `BootSplash` / `LockScreen`（空闲锁屏，媒体/导航/投屏/通话/倒车时阻止）；`VirtualKeyboard` + `pinyin.js`
-- `ClusterNav`：导航激活时仪表条（转向/距离/限速/文案）；倒车层叠加 `parkRl/Rcl/Rcr/Rr` 雷达条
-- CarPlay 有视频 / 倒车影像时隐藏 StatusBar、亮度层、底条
-- 底条 Home：上滑或点击关闭应用；CarPlay `hostUiRequested` 自动关应用层
-- `HomeScreen`：第 0 页壁纸+Dock，后续页 5×3 网格；页码点；横向分页
-- Dock/桌面长按拖拽：加移出 Dock（最多 5）、调序、边缘翻页
-- `AppStage`：多应用 Loader 缓存、`running`/`background`；关 music 暂停、关 map 停导航；加载失败提示
-- `StatusBar`：时钟、城市、天气温度、`travelAlert`；导航/音乐/电台/播客/流媒体 Hub；iPhone 通知条；CarPlay / Android Auto / AirPlay 链路指示；蓝牙/Wi‑Fi/电量/信号；多任务入口
-- `WeatherFx`：`weather.frag.qsb`，kind→wx 1–24，随 `pagePos` 淡出，支持 `Weather.preview`
-- `GlassPanel`：壁纸采样模糊圆角（Dock / 任务栏）
-- `AppIcon` / `AppGlyph`：manifest 图标或 Canvas 矢量（含 carplay/androidauto/radio/files/weather 等）
-- Ios*：`IosPressable` / `IosToggle` / `IosSpinner` / `IosSearchField` / `IosSegmented` / `IosGroupedCard` / `IosEmptyState` / `IosIcon`
+**Shell / 应用 / 服务（仍适用）**
+- Shell：`Main` / `HomeScreen`（`DesktopPager`+`HomeDock`+`WallpaperPage`）/ `AppStage` / `StatusBar` / `WeatherFx` / `BootSplash` / `LockScreen` / `VirtualKeyboard` / `ClusterNav` / Ios*；蓝牙配对弹窗
+- 内置应用：`carplay`、`androidauto`、`radio`、`files`、`dashcam`、`weather`、`map`、`music`、`video`、`phone`、`vehicle`、`settings`
+- 领域服务：`AppCatalog`、`SystemState`、`UpdateService`、`WeatherService`、`GpsSource`、`MapTiles`、`NavSession`、`MediaSession`、`NotificationSession`、`RadioSession`/`PodcastSession`/`StreamSession`、`FileBrowser`、`CallSession`、`VehicleState`、`CameraService`、`AudioFocus`、`WallpaperStore` 等
+- CarPlay / AA / AirPlay / DLNA 协议栈在 v2 基础上加有线 USB；编排改由 `IviOrchestrator`
 
-**内置应用**
-- `carplay`：Wi‑Fi/蓝牙配对选择、开始/断开、全屏画面+触控、MFi 前置校验、`carplay.log`；与 AA 互斥
-- `androidauto`：有线 USB AOAP + **演示投影**（`startDemo` / `IVI_AA_DEMO`），与 CarPlay 互斥
-- `radio`：分段「电台 / 播客 / 听书」；电台收藏过滤；`RadioSession` + `PodcastSession`
-- `files`：多根目录浏览/进入/删除/拷贝；可播放项交给音乐/视频；局域网 HTTP 分享
-- `dashcam`：设备选择、预览、录 AVI、录像列表；`acquire/release`
-- `weather`：多城市、搜索、小时/日预报、UV/风/能见度/体感/湿度，按 kind 渐变 UI
-- `map`：瓦片拖拽缩放、车标/目的地、Open-Meteo 搜索、导航开始/结束（步骤演示）
-- `music`：本地 WAV+LRC / 蓝牙音源 / **流媒体**（Subsonic·Navidrome / Jellyfin，`StreamSession`）
-- `video`：`VideoScreen` 演示 AVI 库与播放；播时暂停音乐
-- `phone`：拨号盘、联系人/最近、模拟通话；可选绑定蓝牙手机（`BluetoothMediaHub`）
-- `vehicle`：速度/档位 PRND、锁车/灯、胎压告警、油量续航外温；R 档倒车+雷达；导航激活时仪表指引
-- `settings`：蓝牙/Wi‑Fi、主题、亮度音量、壁纸、GPS、**状态栏通知**、版本号、**应用更新**；连点 7 次开发者模式→天气调试
-
-**核心服务**
-- `AppCatalog`/`AppListModel`：扫描 apps+feed；install 从 feed 复制；dock/homeOrder 持久化
-- `SystemState`：亮度/音量/蓝牙/Wi‑Fi/主题色板/开发者模式/锁屏超时/时钟/`pref`；`appVersion` 读 `version.json`；Win WlanAPI+电量，Linux 背光 sysfs
-- `UpdateService`：拉更新 manifest → 下载 tar.gz → SHA256 校验 → 解压合并 → 退出并由脚本重启；地址 `update/manifestUrl` 或 `IVI_UPDATE_MANIFEST`
-- `WeatherService`：IP/GPS 定位→Open-Meteo forecast/warnings/geocoding；WMO→kind；出行态；多城；`weather-cache.json`；preview 不持久化
-- `GpsSource`：demo 位或串口 NMEA；供天气/CarPlay；设置页开关
-- `MapTiles`：TileServer（`IVI_NAS_HOST` / `IVI_TILE_URL`）探测，回退 `maps/tiles`；Photon/Open-Meteo 搜索；GPS 车标
-- `NavSession`：OSRM 路线+偏航重算（静止不请求）/ 演示引导 / CarPlay `applyRemote`；驱动 `ClusterNav` 与车辆仪表
-- `MediaSession`：扫描 WAV；Win waveOut / Linux ALSA（可选）；队列与 playMode 持久化；可接蓝牙音源名
-- `BluetoothMediaHub`：设备列表/选中/配对；`phoneConnected`；驱动 `MediaSession` 蓝牙源
-- `BluetoothAncsClient` / `BluetoothMapClient`：连手机后推送通知/短信到 `NotificationSession`
-- `NotificationSession`：状态栏通知条；`statusBarEnabled` 持久化；可 `dismiss` / `applyRemote`
-- `RadioSession`：电台列表 + 收藏/`filterMode` + 重连；FFmpeg 拉流；AudioFocus；与本地音乐互斥
-- `PodcastSession`：RSS 播客/听书（`library`）；FFmpeg 播单集；与电台/本地音乐互斥
-- `StreamSession`：Subsonic / Jellyfin 登录·专辑·搜索·拉流；与电台/本地音乐互斥
-- `FileBrowser`：roots/浏览/拷贝/删除/打开；HTTP 分享；可请求打开 music/video
-- `CallSession`：模拟通话；`phone/recents`；AudioFocus 优先级 10
-- `VehicleState`：行车模拟；倒车雷达 `parkRl/Rcl/Rcr/Rr`/`parkAlert`；`vehicle/*` 持久化；外温同步天气
-- `CameraService`：holder（dashcam/reverse）；Win MF / Linux V4L2；无设备 demoMode；MJPEG→AVI
-- `AndroidAutoSession`：Win AOAP（setupapi/winusb）；会话探测；`startDemo` 假全屏；无 TLS/真实视频帧
-- `DlnaRenderer` / `AirPlayMirrorSession`：后端仍注册（无独立应用入口）
-- `FfmpegUrlPlayer`：FFmpeg 拉 URL 解码（电台 / 播客 / 流媒体 / DLNA 等）
-- `AudioFocus`：多客户端 request/release、ducking
-- `WallpaperStore`：builtin catalog + user；当前壁纸持久化；上传仅 Windows
-
-**CarPlay / Android Auto**
-- `CarPlaySession`：`LocalMfiAuth`（offline-mfi）、`AirPlayIdentity`、`AirPlayServer`、Bonjour、iAP2；可挂 `GpsSource` / `MediaSession` / `NavSession` / `CallSession` / `NotificationSession`
-- Wi‑Fi：`ExistingWifi`（Win WLAN）；蓝牙：`BluetoothDevices` / `BluetoothRfcomm` / `BluetoothMediaHub` / ANCS / MAP
-- AirPlay 栈：Crypto/AuthSetup/ControlCipher/Bplist/ScreenStream/AudioStream/BufferedAudio/PcmPlayer/H264Decoder；Monocypher；导航 info → `NavSession`
-- `AirPlayMirrorSession`：独立 Bonjour（MP157-AirPlay），与 CarPlay 互斥端口/mDNS
-- `AndroidAutoSession`：有线 AOAP；演示投影；与 CarPlay 互斥
-- QSettings `carplay/*`；exe 旁 `carplay.log`
-- Linux：OpenSSL MFi 已接；板端 BlueZ/WLAN 主机栈未接
-
-**天气 kind / wx**
-- WMO→clear/cloudy/overcast/haze/dust/sandLift/fog/rain*/freezeRain/sleet/snow*/hail/thunder
-- 出行叠加：typhoon、blizzard、ponding、frost、wetRoad、wind
-- Shader wx 1–24；设置 preview 含 night 等芯片
-
-**地图脚本与资源**
-- NAS：TileServer `:8080` + OSRM `:5000` + Photon `:2322`（见「地图导航」）；车机 `IVI_NAS_HOST`
-- `start-tileserver.ps1` / `stop-tileserver.ps1`：本机 WSL 演示 TileServer，宿主 1999
-- `mbtiles-to-xyz.py`、`gen-map-tiles.py`、`inspect-mbtiles.py`；`assets/maps/tiles/` 回退 PNG
-
-**版本与 OTA**
-- 根目录 `version.json`（`version`/`channel`）；POST_BUILD / install / `pack-mp157.sh` 一并打包
-- `pack-mp157.sh` 额外生成同目录更新描述 JSON；`IVI_UPDATE_BASE_URL`、`IVI_UPDATE_MANIFEST_OUT`
-- 示例：`deploy/update-manifest.example.json`
-- 合并项：`apps`/`feed`/`media`/`maps`/`offline-mfi`/`version.json`/`ivi-shell`/`board-probe`/`run-ivi-shell.sh`/`qt` 等
-- 应用内：设置页配置 manifest URL、检查更新、下载进度、取消；非 A/B 分区、非安全启动签名链
-
-**构建部署**
-- `CMakePresets.json`：`windows`（VS2022+Qt6.8）、`mp157`（Ninja+toolchain，`/opt/ivi`，board-probe）
-- POST_BUILD：拷 `apps`/`feed`/`wallpapers`/`media`/`maps`/`offline-mfi`/`skoda-oem-icon.png`/`version.json`；Win FFmpeg DLL + windeployqt
-- install：壁纸/媒资/地图、`version.json`、`run-ivi-shell.sh`、`mp157-board-check.sh`、`ivi-shell.service`
-- `build-mp157.sh`、`pack-mp157.sh`、`docker-build-mp157.sh`、`setup-wsl-mp157.sh`、`Dockerfile.mp157`
-- `tools/board-probe`（可选 fb0）；`docs/STM32MP157-烧写与部署.md`
-
-**持久化**
-- `wallpaper`、`autoTheme`/`manualDark`、`brightness`/`volume`、`bluetooth`/`wifi`、`developerMode`、`lockTimeout`
-- `dock`/`homeOrder`；`carplay/*`；`media/*`；`phone/recents`；`weather/cities`/`cityIndex`；`vehicle/*`；`camera/device`；`gps/*`
-- `radio/favorites`；`podcast/feeds`/`podcast/bookFeeds`；`stream/*`（后端/地址/账号）；`notification/statusBarEnabled`
-- `update/manifestUrl`；`weather-cache.json`（exe 旁）；`Weather.preview` 不落盘
-
-**平台差异与限制**
-- Windows：WLAN/蓝牙/MF/摄像头/waveOut/壁纸上传/FFmpeg DLL/TileServer（WSL）/AOAP/ANCS·MAP 为完整演示路径；OTA 依赖本机 `tar`
-- Linux：全屏 eglfs/linuxfb、背光 sysfs、可选 ALSA、OpenSSL MFi、systemd 看门狗；无 Win 级蓝牙/WLAN/AOAP UI；宜预置 XYZ 瓦片；OTA 可用 systemd 重启 `ivi-shell`
-- 导航/电话/车身/VideoScreen/Android Auto/倒车雷达为演示或链路探测；CarPlay/AirPlay 非 Apple 认证；AA 非 Google 认证；MP157 eglfs 量产未验；地图商用需合规；OTA 为应用包级
+**构建部署 / 持久化 / 限制**
+- 预设 `windows` / `mp157`；脚本 `build-mp157.sh`、`pack-mp157.sh`、`deploy-mp157.sh`、`setup-wsl-mp157.sh`
+- 持久化键同 v2；板端路径与 QPA 改由 `board.env`
+- 导航/电话/车身/AA/倒车仍有演示成分；CarPlay/AirPlay 非 Apple 认证；AA 非 Google 认证
 
 ### v1.0.0.20261009
 
-初版：Shell + 多应用 + 天气 Shader + 地图瓦片 + 无线 CarPlay / AirPlay / DLNA / 行车记录仪 / 应用包 OTA。详见该版本源码树。
+初版：Shell + 多应用 + 天气 Shader + 地图瓦片 + 无线 CarPlay / AirPlay / DLNA / 行车记录仪 / 应用包 OTA。
 
 ## 调用链
 
 ```
 main.cpp
-  注册单例：SystemState / UpdateService / Weather / AppCatalog / MediaSession / BluetoothMediaHub
-            / NavSession / MapTiles / CallSession / NotificationSession
-            / RadioSession / PodcastSession / StreamSession / FileBrowser / GpsSource
-            / VehicleState / CameraService / CarPlaySession / AndroidAutoSession
-            / AirPlayMirror / DlnaRenderer / …
+  创建单例 → IviOrchestrator::wire*（GPS / BT 音源 / CarPlay·AA 传感与投影互斥 / 倒车 / 文件）
   后台：BluetoothAncsClient / BluetoothMapClient → NotificationSession
-  注册类型：VideoScreen / CarPlayVideoItem / AirPlayVideoItem / DlnaVideoItem / CameraVideoItem
-  image://carplay、image://dlna
+  注册 Ivi.Services 单例与 VideoItem；image://carplay、image://dlna
+  Linux：systemd 看门狗 + LinuxEvdevKeys（IVI_INPUT_DEVICE）
   → QQmlApplicationEngine 加载 IviShell/Main.qml
 
+board.env（板配注入）
+  QPA / IVI_ROOT / 背光·GPS·ALSA·相机·CAN·触控 / NAS / CarPlay SoftAP → HAL；领域不写死板路径
+
 Main.qml
-  BootSplash → WallpaperStore 壁纸 Image
-   → WeatherFx（ShaderEffect + weather.frag.qsb）
-   → StatusBar / HomeScreen / AppStage / LockScreen / VirtualKeyboard / ClusterNav
-   → 倒车：CameraService.reverseActive 时全屏 CameraVideoItem + 雷达条
+  BootSplash → 壁纸 → WeatherFx → StatusBar / HomeScreen / AppStage / LockScreen / VirtualKeyboard / ClusterNav
+  → HomeScreen：DesktopPager 分页；HomeDock；末页 WallpaperPage（选/导自定义壁纸）
+  → BluetoothMediaHub.pairPending 时配对确认弹窗（acceptPair/rejectPair）
+  → 倒车：CameraService.reverseActive 时全屏 CameraVideoItem + 雷达条
+  （倒车策略：Orchestrator 订 VehicleState.gear → CameraService.acquire）
 
-WeatherService
-  IP 或 GpsSource → Open-Meteo → 出行态 kind → WeatherFx / StatusBar / apps/weather
+WeatherService / MapTiles / NavSession
+  GpsSource（HAL GpsSerialPort 或 demo）→ 天气 / 车标 / 导航；NAS Tile/Photon/OSRM
+  WeatherFx：clear+day 太阳轨迹；clear+!day 月相
 
-AppCatalog
-  扫描 apps/ 与 feed/ → Dock 持久化；POST_BUILD 拷 apps、feed、assets、maps、offline-mfi、version.json
+CarPlaySession / AndroidAutoSession
+  协议 HAL；linkMode 无线(BT+Wi‑Fi) / 有线 UsbIapTransport；传感经 applySensors
+  remote 由 Orchestrator 接到 Media/Nav/Call/Notification；投影互斥 + AudioFocus；日志 carplay.log
 
-UpdateService（apps/settings）
-  version.json → 检查 manifest → 下载包 → sha256 → tar 解压合并 → 脚本重启
+Radio / Podcast / Stream / Media
+  FfmpegUrlPlayer / LocalAudioBackend → AudioFocus（唯一互斥）
 
-CarPlaySession（apps/carplay）
-  offline-mfi → Wi‑Fi + 蓝牙 → iAP2 → AirPlayServer → 画面/触控/导航 info；与 AndroidAutoSession 互斥
-  日志：carplay.log
+VehicleState
+  本地模拟 或 SocketCanBus（IVI_CAN_*）；canLive；R 档 → 倒车
 
-AndroidAutoSession（apps/androidauto）
-  USB AOAP → 会话探测；或 startDemo / IVI_AA_DEMO 假全屏；与 CarPlay 互斥
+CameraService
+  CameraCapture（Win MF / Linux V4L2）→ 预览/录 AVI；无设备 demoMode
 
-RadioSession / PodcastSession（apps/radio）
-  电台 URL 或 RSS → FfmpegUrlPlayer → AudioFocus；与 MediaSession / StreamSession 互斥
-
-StreamSession（apps/music 流媒体页）
-  Subsonic / Jellyfin → 专辑/搜索 → FfmpegUrlPlayer → AudioFocus
-
-NotificationSession（StatusBar + settings）
-  ANCS / MAP / CarPlay → 状态栏通知条
-
-FileBrowser（apps/files）
-  roots 浏览 / 拷贝 / 分享 HTTP；可打开 music/video
-
-CameraService（apps/dashcam + 倒车）
-  采集/演示画面 → 可选录 AVI；倒车 holder 由 VehicleState 档位触发
-
-MapTiles / NavSession（apps/map + ClusterNav + vehicle）
-  NAS TileServer XYZ → Photon 搜点 → OSRM 规划；静止不打 OSRM；失败回退本地瓦片/演示步骤；CarPlay applyRemote
+板端启动
+  ivi-early-splash.service → fb 写 Skoda RGB565
+  ivi-usb-host.service → OTG host + VBUS（有线 CarPlay）
+  ivi-tf-automount → /mnt/tf（exFAT 等）→ FileBrowser
+  ivi-shell.service
 ```
 
 ## 目录
 
 | 路径 | 作用 |
 | --- | --- |
-| `src/core/` | `WeatherService`、`MapTiles`、`CameraService`、`RadioSession`、`PodcastSession`、`StreamSession`、`NotificationSession`、`FileBrowser`、`GpsSource`、`DlnaRenderer`、`FfmpegUrlPlayer`、`UpdateService`、`AppCatalog`、会话类等 |
-| `src/carplay/` | CarPlay + `AirPlayMirrorSession`、iAP2、AirPlay、蓝牙/Wi‑Fi、`BluetoothMediaHub`、ANCS/MAP、MFi、H.264 |
-| `src/androidauto/` | `AndroidAutoSession`、`AoapTransport`（有线 AOAP + 演示投影） |
-| `src/shell/main.cpp` | 入口、QML 注册、日志、Linux systemd 看门狗 |
-| `src/shell/qml/` | `Main`、`HomeScreen`、`StatusBar`、`AppStage`、`WeatherFx`、`BootSplash`、`LockScreen`、`VirtualKeyboard`、`ClusterNav`、Ios* |
-| `src/shell/*VideoItem.*` | CarPlay / AirPlay / DLNA / Camera 视频表面 |
+| `src/core/` | 领域：Session、`WeatherService`、`MapTiles`、`CameraService`、`UpdateService`、`AppCatalog`、`AudioFocus` 等 |
+| `src/composition/` | `IviOrchestrator` 领域编排接线 |
+| `src/hal/` | `display` 背光、`gps` 串口、`audio` 本地播放/ALSA 音量、`camera` 采集、`can` SocketCAN、`input` evdev |
+| `src/bluetooth/` | `BluetoothMediaHub`、`BluetoothPairAgent`、ANCS、MAP、Devices、Rfcomm |
+| `src/carplay/` | CarPlay / AirPlay 协议、iAP2、MFi、H.264、Wi‑Fi、`UsbIapTransport` |
+| `src/androidauto/` | `AndroidAutoSession`、`AoapTransport` |
+| `src/shell/main.cpp` | 薄入口：注册、日志、看门狗、evdev |
+| `src/shell/qml/` | Shell QML（含 `DesktopPager` / `HomeDock` / `WallpaperPage`） |
+| `src/shell/*VideoItem.*` | 视频表面 |
 | `src/shell/shaders/weather.frag` | 天气片元着色器 |
+| `board/mp157/` | `board.env` / `board.env.example`、交叉依赖头、egl 头 |
 | `apps/*/` | 内置应用 |
 | `feed/*/` | 可安装商店包（可空） |
-| `version.json` | 当前版本（`2.0.0.20261010`）与 channel |
-| `deploy/update-manifest.example.json` | OTA 更新描述示例 |
-| `assets/wallpapers/`、`assets/media/` | 壁纸 / 演示媒资 |
-| `assets/carplay/offline-mfi/` | MFi（`identity.pk8`、`certificate.p7b`；默认 gitignore） |
-| `assets/maps/tiles/` | 本地 XYZ 回退瓦片 |
-| `scripts/start-tileserver.ps1` / `stop-tileserver.ps1` | WSL Docker TileServer GL |
-| `scripts/mbtiles-to-xyz.py` | MBTiles → 本地 PNG（可选） |
-| `scripts/gen-map-tiles.py` | 占位瓦片生成（可选） |
-| `scripts/pack-mp157.sh` | 打 tar.gz 并生成更新 manifest |
-| `third_party/ffmpeg/win64/` | Windows FFmpeg DLL（存在则 POST_BUILD 拷贝） |
-| `CMakePresets.json` | Windows / `mp157` 预设 |
+| `version.json` | 版本与 channel |
+| `deploy/` | `ivi-shell.service`、`ivi-early-splash*`、`ivi-tf-automount*`、`ivi-usb-host*`、`extlinux-lcd.conf`、`update-manifest.example.json` |
+| `assets/` | 壁纸 / 媒资 / 地图瓦片 / offline-mfi |
+| `nas-map/` | 地图三服务数据与 `docker-compose.yml`（TileServer / OSRM / Photon stub） |
+| `scripts/` | `start-nav-stack.*`、`prepare-nav-data.sh`、`start-tileserver.ps1`、`deploy-mp157.sh`、`build-qt-arm-ya157c.sh` 等 |
+| `docs/架构链路与解耦改进.md` | 分层与验收 |
+| `docs/STM32MP157-烧写与部署.md` | 板端烧写部署 |
+| `CMakePresets.json` | Windows / `mp157` |
 | `build/Debug/ivi-shell.exe` | 本地 Debug 产物 |
 
 ---
@@ -218,33 +217,35 @@ MapTiles / NavSession（apps/map + ClusterNav + vehicle）
 
 | ID | 名称 | 说明 |
 | --- | --- | --- |
-| `carplay` | CarPlay | 无线 CarPlay：蓝牙 + Wi‑Fi + AirPlay 画面/触控 |
+| `carplay` | CarPlay | `linkMode`：无线（蓝牙+Wi‑Fi+AirPlay）或有线 USB iAP；画面/触控 |
 | `androidauto` | Android Auto | 有线 USB AOAP + 演示投影（原型） |
 | `radio` | 电台 | 网络电台 / 播客 / 听书（`RadioSession` / `PodcastSession`） |
-| `files` | 文件 | `FileBrowser` 浏览/拷贝/分享 |
+| `files` | 文件 | `FileBrowser` 浏览/拷贝/分享；U 盘 / `/mnt/tf` |
 | `dashcam` | 行车记录仪 | 摄像头预览/录制；倒车全屏由 Shell 接管 |
 | `weather` | 天气 | 实况 / 小时 / 城市搜索（`WeatherService`） |
 | `music` | 音乐 | 本地 WAV + 蓝牙 + Subsonic/Jellyfin（`MediaSession` / `StreamSession`） |
 | `video` | 视频 | `VideoScreen` 演示 AVI |
-| `map` | 地图 | NAS 瓦片 + Photon/OSRM 导航 + GPS 跟随 |
+| `map` | 地图 | NAS 瓦片 + Photon/OSRM 导航 + GPS 跟随；本地 `maps/tiles` 回退 |
 | `phone` | 电话 | `CallSession` + 蓝牙手机绑定 |
-| `vehicle` | 车辆 | `VehicleState`（R 档倒车/雷达 + 导航仪表指引） |
-| `settings` | 设置 | 主题 / 亮度 / 壁纸 / GPS / 通知 / 天气调试 / **应用更新** |
+| `vehicle` | 车辆 | `VehicleState`（模拟或 SocketCAN；R 档倒车/雷达 + 导航仪表指引） |
+| `settings` | 设置 | 主题 / 亮度 / 壁纸 / GPS / 蓝牙配对 / 通知 / 天气调试 / **应用更新** |
 
 `manifest.json`：`name`、`entry`、`color`、`dock`、`dockOrder`、`builtin`、`order`。
 
 ---
 
-## 无线 CarPlay（原型）
+## CarPlay（原型）
 
-**前提（Windows）**  
-exe 旁 `offline-mfi/`；同 Wi‑Fi + 密码；蓝牙已配对选中；FFmpeg DLL（可选放 `third_party/ffmpeg/win64/`）。
-
-**流程**  
-选手机 → Wi‑Fi →「开始 CarPlay」→ iAP2 → AirPlay `:7000` → `CarPlayVideoItem` + 触控。
+| 项 | 说明 |
+| --- | --- |
+| `linkMode` | `0` 无线；`1` 有线 USB（`UsbIapTransport`） |
+| 无线前提 | exe/板旁 `offline-mfi/`；同 Wi‑Fi + 密码；蓝牙已配对选中；可选 SoftAP（`IVI_CARPLAY_AP=1`） |
+| 无线流程 | 选手机 → Wi‑Fi →「开始 CarPlay」→ iAP2 → AirPlay `:7000` → `CarPlayVideoItem` + 触控 |
+| 有线流程 | 板端先启 `ivi-usb-host`（OTG host + VBUS）→ 插 iPhone → `usbPhoneConnected` →「开始 CarPlay」→ USB iAP2 |
+| 其它 | `nightMode` 跟 `SystemState.dark`；日志 `carplay.log`；与 AA 互斥 |
 
 **平台**  
-Windows：NCrypt/WLAN/蓝牙主机 API。Linux：OpenSSL MFi 已接；板端 BlueZ 主机栈未接。非 Apple 认证量产。与 Android Auto 互斥。
+Windows：NCrypt/WLAN/蓝牙主机 API。Linux：OpenSSL MFi + USB iAP + BlueZ 配对弹窗已接；板端 SoftAP/完整无线会话仍待联调。有线供电走 `ivi-usb-host`，勿改坏 TF-A。非 Apple 认证量产。传感由 `IviOrchestrator` 注入；蓝牙在 `src/bluetooth/`。
 
 ---
 
@@ -256,7 +257,7 @@ Windows：NCrypt/WLAN/蓝牙主机 API。Linux：OpenSSL MFi 已接；板端 Blu
 | 传输 | 有线 USB AOAP（`AoapTransport`，Win setupapi/winusb） |
 | 行为 | 启动/停止、状态与流量计数；无 TLS/真实视频帧 |
 | 演示 | `startDemo()` 或环境变量 `IVI_AA_DEMO` → 假全屏投影 |
-| 互斥 | 与 `CarPlaySession` 互斥 |
+| 互斥 | 与 `CarPlaySession` 互斥（`IviOrchestrator::wireProjection`） |
 
 非 Google 认证交付物。
 
@@ -266,26 +267,29 @@ Windows：NCrypt/WLAN/蓝牙主机 API。Linux：OpenSSL MFi 已接；板端 Blu
 
 | 应用 | 单例 | 行为 |
 | --- | --- | --- |
-| `radio` 电台页 | `RadioSession` | 预设 URL → FFmpeg；收藏/`filterMode`；重连；与本地音乐互斥 |
-| `radio` 播客/听书 | `PodcastSession` | RSS feed → 单集列表 → FFmpeg；`library=podcast\|book` |
-| `music` 流媒体 | `StreamSession` | Subsonic·Navidrome / Jellyfin 登录·专辑·搜索·拉流 |
-| `files` | `FileBrowser` | 多根目录浏览/拷贝/删除；可打开音视频；HTTP 局域网分享 |
+| `radio` 电台页 | `RadioSession` | 预设 URL → FFmpeg；收藏/`filterMode`；重连；`AudioFocus` 互斥 |
+| `radio` 播客/听书 | `PodcastSession` | RSS → 单集 → FFmpeg；`library=podcast\|book` |
+| `music` 流媒体 | `StreamSession` | Subsonic·Navidrome / Jellyfin |
+| `files` | `FileBrowser` | 浏览/拷贝/删除；打开音视频经 Orchestrator；HTTP 分享 |
 
 ---
 
-## 通知（ANCS / MAP）
+## 通知 / 蓝牙配对
 
 | 项 | 说明 |
 | --- | --- |
-| 单例 | `NotificationSession` |
-| 来源 | `BluetoothAncsClient`（iPhone ANCS）、`BluetoothMapClient`（MAP 短信）、CarPlay |
-| UI | StatusBar 通知条；设置「状态栏显示通知」；依赖 `BluetoothMediaHub.phoneConnected` |
+| 通知单例 | `NotificationSession` |
+| 通知来源 | `src/bluetooth`：ANCS、MAP；CarPlay remote |
+| 通知 UI | StatusBar；设置「状态栏显示通知」；依赖 `BluetoothMediaHub.phoneConnected` |
+| 配对 | `BluetoothPairAgent`（BlueZ DisplayYesNo）→ `pairPending` / `pairDeviceName` / `pairPasskey` → Shell 弹窗 → `acceptPair` / `rejectPair` |
 
 ---
 
-## 行车记录仪 / 倒车 / 仪表导航
+## 行车记录仪 / 倒车 / 仪表导航 / CAN
 
-`CameraService`：设备列表、预览、录 AVI、演示模式。`apps/dashcam` 调用 `acquire/release`。`VehicleState` 档位为 R 时 Shell 全屏倒车画面（`reverseActive`）+ 正弦演示雷达条（`parkRl/Rcl/Rcr/Rr`）。`NavSession.active` 时 `ClusterNav` 与车辆页显示转向/距离/限速指引。
+`CameraService` + HAL `CameraCapture`：预览、录 AVI、演示模式。倒车：`IviOrchestrator::wireReverseCamera` 订 `VehicleState.gear==R` → `acquire`；Shell 全屏 + 雷达条。`NavSession.active` 时 `ClusterNav` / 车辆页指引。
+
+`VehicleState`：无 CAN 时本地模拟；Linux 可开 `SocketCanBus`（`IVI_CAN_IFACE` 等），`canLive` 反映总线。
 
 ---
 
@@ -309,7 +313,9 @@ Windows：NCrypt/WLAN/蓝牙主机 API。Linux：OpenSSL MFi 已接；板端 Blu
 **壁纸 wx**  
 1–2 晴，3 多云，4 阴，5 雾，6–9 雨/雷，10–12 雪，13 冰雹，14 霾，15 沙尘，16 雨夹雪，17 冻雨，18 大风，19 暴雪，20 霜，21 扬沙，22 积水，23 湿滑，24 台风。
 
-设置 → 天气调试：点种类后回桌面看壁纸；「实况」恢复拉取。
+设置 → 天气调试：点种类后回桌面看壁纸；含「晴夜」；「实况」恢复拉取。
+
+`WeatherFx`：`clear` 且白天画太阳轨迹；夜晚画月相（`moon-crescent.png`）；随 `pagePos` 淡出。
 
 ```bat
 D:\Qt\6.8.3\msvc2022_64\bin\qsb.exe --glsl 100es,120,330,430,440 --hlsl 50 --msl 12 ^
@@ -319,128 +325,127 @@ cmake --build build --config Debug --target ivi-shell
 
 ---
 
-## 地图导航（NAS + 车机）
+## 地图导航服务
 
-架构：**重服务跑 NAS（Docker）**，车机只渲染瓦片 / 调 API / 读 GPS。无 MapLibre Native，沿用 Qt `MapTiles` XYZ。
+架构：**瓦片 / 搜点 / 路线跑在 PC 或 NAS（Docker）**，车机 `MapTiles` + `NavSession` 只拉 XYZ / API / GPS。无 MapLibre Native。
+
+| 服务 | 容器 | 端口 | 镜像 / 实现 | 作用 |
+| --- | --- | --- | --- | --- |
+| 瓦片 | `ivi-tileserver` | `8080` | `maptiler/tileserver-gl` | XYZ 底图 |
+| 路线 | `ivi-osrm` | `5000` | `ghcr.io/project-osrm/osrm-backend` | `/route/v1/driving/...`，偏航重算 |
+| 搜点 | `ivi-photon` | `2322` | 本仓 `nas-map/photon_stub.py`（或真 Photon） | `/api?q=...` |
 
 | 车机能力 | 来源 |
 | --- | --- |
-| 底图 | NAS TileServer-GL（失败回退 `maps/tiles`） |
-| 中文搜地点 | NAS Photon（失败回退 Open-Meteo） |
-| 路线 / 偏航重算 | NAS OSRM；引导距离本地算 |
+| 底图 | TileServer；失败回退 `assets/maps/tiles`（板端 `maps/tiles`） |
+| 中文搜地点 | Photon stub / Photon；失败回退 Open-Meteo |
+| 路线 / 偏航 | OSRM；引导距离本地算；车速 <1km/h 且位移 <5m **不请求** |
 | GPS 跟随 | `GpsSource` |
-| 静止省资源 | 车速 <1km/h 且位移 <5m：**不请求** OSRM；偏航且移动才重规划 |
-| 语音 | 可选 `IVI_TTS_CMD`（`%text%` 占位）；未配置则只显示文案 |
+| 语音 | 可选 `IVI_TTS_CMD`（`%text%`）；未配只显示文案 |
 
-开源路网**无**全国喷涂级车道线；勿按高德车道级预期。
+开源路网**无**全国喷涂级车道线。未配 OSRM / 无目的地时「开始导航」走本地演示步骤。板端**不**跑 Docker。
 
-### NAS 部署（手动）
+### 本仓一键栈（推荐）
 
-目录示例（路径可自定，下文用绝对路径）：
+数据根：`nas-map/`（`docker-compose.yml`）
 
 ```
-/volume1/nas-map/
- ├─ map/          # *.mbtiles + 可选 config.json / style
- ├─ osrm/         # 预处理后的 *.osrm*
- └─ photon/       # Photon 索引数据
+nas-map/
+ ├─ map/hangzhou.mbtiles     # 可由 assets/maps/tiles 经 make_mbtiles.py 生成
+ ├─ osrm/zhejiang-latest.*   # Geofabrik 浙江 PBF → extract/partition/customize
+ ├─ photon_stub.py           # 演示 POI（photon_pois.json）
+ └─ docker-compose.yml
 ```
 
-先备数据：
-
-1. **瓦片**：全国/区域 `.mbtiles` 放进 `map/`；风格名以 TileServer 页面为准（默认示例用 `basic-preview`）。
-2. **OSRM**：用 OSM PBF 跑 `osrm-extract` → `osrm-partition` → `osrm-customize`，产物放进 `osrm/`，下面 `--algorithm mld` 的文件名与之一致。
-3. **Photon**：放入已做好的 Photon 数据目录（空目录无法搜）。
-
-再分别 `docker run`：
+```powershell
+# Windows：WSL2 + Docker
+.\scripts\prepare-nav-data.sh    # 或缺 PBF/OSRM 时先备数据（也可 WSL 内跑）
+.\scripts\start-nav-stack.ps1
+.\scripts\stop-nav-stack.ps1
+```
 
 ```bash
-# 1) 瓦片
-docker rm -f ivi-tileserver 2>/dev/null
-docker run -d --name ivi-tileserver --restart unless-stopped \
-  -p 8080:8080 \
-  -v /volume1/nas-map/map:/data \
-  maptiler/tileserver-gl
-
-# 2) 路线（文件名按实际改）
-docker rm -f ivi-osrm 2>/dev/null
-docker run -d --name ivi-osrm --restart unless-stopped \
-  -p 5000:5000 \
-  -v /volume1/nas-map/osrm:/data \
-  ghcr.io/project-osrm/osrm-backend \
-  osrm-routed --algorithm mld /data/china-latest.osrm
-
-# 3) 地址搜索
-docker rm -f ivi-photon 2>/dev/null
-docker run -d --name ivi-photon --restart unless-stopped \
-  -p 2322:2322 \
-  -v /volume1/nas-map/photon:/photon_data \
-  komoot/photon
+# Linux / WSL
+./scripts/prepare-nav-data.sh
+./scripts/start-nav-stack.sh
+# 或：cd nas-map && docker compose up -d
 ```
 
-停止：
+默认 URL（`start-nav-stack` 打印）：
 
-```bash
-docker rm -f ivi-tileserver ivi-osrm ivi-photon
-```
-
-NAS 对外：
-
-| 端口 | 用途 |
+| 项 | URL |
 | --- | --- |
-| `8080` | XYZ 瓦片 `http://<NAS>:8080/styles/<风格>/{z}/{x}/{y}.png` |
-| `5000` | OSRM `/route/v1/driving/...` |
-| `2322` | Photon `/api?q=...` |
+| 瓦片 | `http://127.0.0.1:8080/data/hangzhou/{z}/{x}/{y}.png` |
+| OSRM | `http://127.0.0.1:5000` |
+| Photon | `http://127.0.0.1:2322` |
 
-车机与 NAS 须同网可达。
+缺 `zhejiang-latest.osm.pbf` 时从 [Geofabrik 浙江](https://download.geofabrik.de/asia/china/zhejiang-latest.osm.pbf) 放到 `nas-map/osrm/`。缺 mbtiles 时脚本会用 `assets/maps/tiles` 生成 `hangzhou.mbtiles`。
 
-### 车机环境变量
+### 车机 / 板端环境变量
 
-只需设 NAS 主机（或分别覆盖）：
+`board/mp157/board.env` 示例已写 PC 链路 IP。设主机即可（或分别覆盖）：
 
 ```bat
-set IVI_NAS_HOST=192.168.1.10
+set IVI_NAS_HOST=169.254.126.224
 ```
-
-等价默认：
 
 | 变量 | 默认（有 `IVI_NAS_HOST` 时） |
 | --- | --- |
-| `IVI_TILE_URL` | `http://<NAS>:8080/styles/basic-preview/{z}/{x}/{y}.png` |
-| `IVI_OSRM_URL` | `http://<NAS>:5000` |
-| `IVI_PHOTON_URL` | `http://<NAS>:2322` |
-| `IVI_TTS_CMD` | 空；例：`piper --model zh.onnx --output_file -` 外再包一层播放（命令里用 `%text%`） |
+| `IVI_TILE_URL` | `http://<host>:8080/data/hangzhou/{z}/{x}/{y}.png` |
+| `IVI_OSRM_URL` | `http://<host>:5000` |
+| `IVI_PHOTON_URL` | `http://<host>:2322` |
+| `IVI_TTS_CMD` | 空 |
 
-风格名若不是 `basic-preview`，请显式设 `IVI_TILE_URL`。
+未设 `IVI_NAS_HOST` 时，本机默认瓦片 `http://127.0.0.1:8080/data/hangzhou/{z}/{x}/{y}.png`。路径/风格不同时**必须**显式设 `IVI_TILE_URL`。
 
-未配 OSRM / 无目的地坐标时，`开始导航` 仍走本地演示步骤。
-
-### 本机 Windows 演示 TileServer（可选）
-
-WSL2 + Docker；仓库根 `.mbtiles`（默认杭州包）：
+### 仅瓦片演示 / 本地 PNG 回退
 
 ```powershell
-.\scripts\start-tileserver.ps1
+.\scripts\start-tileserver.ps1   # 仓库根 hangzhou .mbtiles → :8080 styles/basic-preview
 .\scripts\stop-tileserver.ps1
 ```
 
-| 项 | 值 |
-| --- | --- |
-| 预览 | http://127.0.0.1:1999 |
-| XYZ | `http://127.0.0.1:1999/styles/basic-preview/{z}/{x}/{y}.png` |
-| 容器 | `ivi-tileserver` |
-
-```bat
-set IVI_TILE_URL=http://127.0.0.1:1999/styles/basic-preview/{z}/{x}/{y}.png
-```
-
-本地回退 XYZ：
-
 ```bat
 python scripts\mbtiles-to-xyz.py osm-2020-02-10-v3.11_china_hangzhou.mbtiles -o assets\maps\tiles --clean --min-zoom 12 --max-zoom 14
-cmake --build build --config Debug --target ivi-shell
 ```
 
-板端不跑 Docker；连 NAS 或预置 `maps/tiles`。
+相关脚本：`gen-map-tiles-hangzhou.py`、`gen-gaode-osm-tiles.py`、`gen-amap-style-tiles.py`、`nas-map/make_mbtiles.py`。
+
+### 真 NAS / 真 Photon（可选）
+
+目录可挂到 NAS（例 `/volume1/nas-map/`）：`map/*.mbtiles`、`osrm/*.osrm*`、Photon 索引；compose 或手动 `docker run` 同端口。真 Photon 用 `komoot/photon` 挂数据目录，替换 stub。瓦片若走 `styles/<名>/...`，车机改 `IVI_TILE_URL`。
+
+---
+
+## 板配置（board.env）
+
+复制 `board/mp157/board.env.example` → `/opt/ivi/board.env`（或与 `ivi-shell` 同目录）。`run-ivi-shell.sh` / systemd 加载。
+
+| 变量 | 用途 |
+| --- | --- |
+| `IVI_ROOT` | 安装根（OTA / 资源） |
+| `IVI_LOG_DIR` | 日志目录 |
+| `QT_QPA_*` | eglfs / fb / 物理尺寸 / 触控 |
+| `IVI_BACKLIGHT_PATH` | 背光 sysfs |
+| `IVI_GPS_DEVICE` / `IVI_GPS_BAUD` | NMEA 串口 |
+| `IVI_CAMERA_DEVICE` | 相机节点（可选） |
+| `IVI_ALSA_DEVICE` / `IVI_ALSA_VOLUME_CONTROL` | 播放与音量 |
+| `IVI_WIFI_IFACE` | Wi‑Fi 接口名 |
+| `IVI_CARPLAY_AP` | `1` 时 CarPlay SoftAP（需 hostapd）；否则用现有 Wi‑Fi 客户端 |
+| `IVI_INPUT_DEVICE` | 方向盘/按键 evdev |
+| `IVI_CAN_IFACE` / `IVI_CAN_BITRATE` / `IVI_CAN_ID_*` | SocketCAN |
+| `IVI_NAS_HOST` | 导航 NAS/本机导航栈主机；可再覆盖 `IVI_TILE_URL` / `IVI_OSRM_URL` / `IVI_PHOTON_URL` |
+
+换板只改此文件，不改领域代码。
+
+板端配套（`deploy/`）：
+
+| 单元 | 作用 |
+| --- | --- |
+| `ivi-early-splash.service` | 启动前写 fb 开机图 |
+| `ivi-usb-host.service` | OTG → host，GPIO92 VBUS；`enable-usb-host.sh` 推送 |
+| `ivi-tf-automount.service` | TF/U 盘 → `/mnt/tf`（exFAT） |
+| `ivi-shell.service` | `After=` early-splash；加载 `board.env` |
 
 ---
 
@@ -454,11 +459,10 @@ cmake --build build --config Debug --target ivi-shell
 **打包侧**
 
 ```bash
-# 产出 dist/mp157-ivi.tar.gz 与同名 .json 描述
 IVI_UPDATE_BASE_URL=https://example.com/ivi ./scripts/pack-mp157.sh
 ```
 
-描述字段见 `deploy/update-manifest.example.json`：`version`、`url`、`sha256`、`size`、`notes`。应用包级升级，非整盘 A/B。
+描述字段见 `deploy/update-manifest.example.json`。应用包级升级；重启可用 `apply-update-restart.sh` / `systemctl restart ivi-shell`。
 
 ---
 
@@ -466,14 +470,16 @@ IVI_UPDATE_BASE_URL=https://example.com/ivi ./scripts/pack-mp157.sh
 
 | 区域 | 说明 |
 | --- | --- |
-| BootSplash | 开机启动画面 |
+| BootSplash | Skoda 品牌开机动画；板端 early-splash 先占 fb |
 | LockScreen | 空闲锁屏 |
-| StatusBar | 时钟、城市、天气、温度、预警、媒体 Hub、通知条、链路指示 |
+| StatusBar | 时钟、城市、天气、温度、预警、媒体 Hub、通知条、链路指示；墨色跟 `darkBackdrop` |
 | ClusterNav | 导航激活时仪表条 |
-| HomeScreen | 分页 + Dock 拖拽 |
+| HomeScreen | `DesktopPager` 分页 + `HomeDock` 拖拽；末页 `WallpaperPage` |
+| WallpaperPage | 内置/自定义壁纸选择；`importFrom` 最多 5 张自定义 |
 | AppStage | 全屏应用；底条回桌面 |
-| WeatherFx | 桌面天气特效 |
+| WeatherFx | 桌面天气特效 + 日月轨迹 |
 | VirtualKeyboard | 拼音软键盘 |
+| 配对弹窗 | BlueZ `pairPending` 确认 |
 | GlassPanel | 玻璃面板组件 |
 | 倒车层 | `CameraService.reverseActive` 时盖住桌面 + 雷达条 |
 
@@ -495,7 +501,7 @@ ivi-shell.exe
 
 同级需有 `apps/`、`feed/`、`wallpapers/`、`media/`、`offline-mfi/`、`version.json`、可选 `maps/`。
 
-板端：[docs/STM32MP157-烧写与部署.md](docs/STM32MP157-烧写与部署.md)。
+板端交叉 / 打包 / 推板：`setup-wsl-mp157.sh`、`build-qt-arm-ya157c.sh`、`build-mp157.sh`、`pack-mp157.sh`、`deploy-mp157.sh`。说明：[docs/STM32MP157-烧写与部署.md](docs/STM32MP157-烧写与部署.md)。
 
 ---
 
@@ -503,10 +509,10 @@ ivi-shell.exe
 
 | 项 | 存储 |
 | --- | --- |
-| 壁纸 | QSettings `wallpaper` |
+| 壁纸 | QSettings `wallpaper`；自定义图在用户目录，最多 5 |
 | 主题 | `autoTheme` / `manualDark` |
 | Dock 顺序 | `AppCatalog` |
-| CarPlay 蓝牙/Wi‑Fi/手机 IP | `carplay/*` |
+| CarPlay 蓝牙/Wi‑Fi/USB/`linkMode` | `carplay/*` |
 | GPS | `gps/*` |
 | 电台收藏 | `radio/favorites` |
 | 播客/听书 feed | `podcast/feeds`、`podcast/bookFeeds` |
@@ -514,13 +520,14 @@ ivi-shell.exe
 | 状态栏通知 | `notification/statusBarEnabled` |
 | 锁屏超时 | `lockTimeout` |
 | 更新 manifest URL | `update/manifestUrl` 或 `IVI_UPDATE_MANIFEST` |
+| 板设备路径 / QPA / NAS / SoftAP | `board.env`（非 QSettings） |
 | 天气调试 preview | 不持久化 |
 
 ---
 
 ## 现状说明
 
-可演示 IVI 原型：Shell（开机/锁屏/软键盘/仪表导航/倒车雷达）、多应用、壁纸天气、地图瓦片、CarPlay/Android Auto、电台·播客·听书/流媒体/文件、手机通知、记录仪/倒车、**应用包 OTA**。非量产；未完成 MP157 eglfs 量产验证与真实总线；CarPlay/AirPlay **非** Apple 认证；Android Auto **非** Google 认证。
+可演示 IVI 原型：Shell、多应用、壁纸天气、地图、CarPlay（无线/有线）/AA、电台·播客·听书/流媒体/文件、通知、记录仪/倒车、OTA、early-splash/TF 挂载；**v3 已完成 3+1 分层与 HAL/蓝牙/编排拆分**。非量产；板端 eglfs / SoftAP / 真车 CAN 映射仍待联调；CarPlay/AirPlay **非** Apple 认证；AA **非** Google 认证。
 
 ---
 
@@ -530,29 +537,29 @@ ivi-shell.exe
 
 | 项 | 现状 | 计划 |
 | --- | --- | --- |
-| MP157 部署 | toolchain + `scripts/*` / board-probe | 真机 eglfs 联调、Yocto recipe |
-| 车身数据 | `VehicleState` 模拟 | SocketCAN / DBC |
-| 定位与天气 | `GpsSource` demo/NMEA + Open-Meteo | 板端 GNSS；可选国内预警 API |
-| 板端蓝牙 / CarPlay | Windows 原型；Linux OpenSSL MFi | 板端 BlueZ；对接通话/媒体会话 |
-| Android Auto | Win AOAP 探测 | 完整会话/视频；板端 USB Host |
-| 导航 | NAS Tile/Photon/OSRM 已接；无车道级 | 合规底图 / 更好中文 POI / TTS |
-| 音频 | `AudioFocus` + 各源播放 | ducking、PipeWire/Pulse 策略 |
+| MP157 部署 | toolchain + `deploy-mp157.sh` / board.env / board-probe | 真机 eglfs 联调、Yocto recipe |
+| 车身数据 | `SocketCanBus` + 演示 ID；无 CAN 时模拟 | 实车 DBC / 网关映射 |
+| 定位与天气 | `GpsSource` + HAL 串口；`IVI_GPS_DEVICE` | 板端 GNSS；可选国内预警 API |
+| 板端蓝牙 / CarPlay | Win 原型；Linux OpenSSL MFi + USB iAP + PairAgent；`src/bluetooth` 已独立 | SoftAP/完整会话；HFP 通话 |
+| Android Auto | Win AOAP 探测 | 完整会话/视频；复用板端 USB Host |
+| 有线 CarPlay VBUS | `ivi-usb-host`（GPIO92）；TF-A 改法已证会砖 | 稳定 Host/供电与会话 |
+| 导航 | `nas-map` Tile/Photon stub/OSRM；无车道级 | 合规底图 / 真 Photon / TTS |
+| 音频 | `AudioFocus` + `LocalAudioBackend` / `IVI_ALSA_*` | ducking、PipeWire/Pulse |
 | 镜像与交付 | 无 Yocto 层 | OpenSTLinux/Yocto recipe |
-| 稳定性 | Linux systemd 看门狗 | 崩溃重启、日志与压测 |
-| OTA | 应用包 manifest + SHA256 + 覆盖合并 | 安全启动签名链、A/B 分区 |
+| 稳定性 | systemd 看门狗 | 崩溃重启、压测 |
+| OTA | 应用包 + `apply-update-restart.sh` | 安全启动、A/B |
 
-**建议顺序**：MP157 稳定 → CAN → 板端蓝牙/CarPlay → AA → 导航 SDK → 看门狗 / 量产 OTA。
+**建议顺序**：MP157 eglfs 稳定 → 实车 CAN/DBC → BlueZ/CarPlay → AA → 导航 SDK → 量产 OTA。
 
 ### 真车控相关概念（CAN / SOME/IP / ISO 26262）
 
-当前 `VehicleState` / `apps/vehicle` 仅为**本地模拟**（速度、档位、门锁、胎压等），不连接实车总线。要做屏上真车控（读车速、控空调/座椅、联动倒车灯等），需理解并对接下列三块；它们不是 UI 文档，而是整车电子与功能安全基础。
+当前 `VehicleState` / `apps/vehicle`：无总线时**本地模拟**；Linux 已接 HAL `SocketCanBus`（演示帧 ID，见 `board.env`）。真车控需 DBC/网关映射。下列为整车电子与功能安全基础。
 
 #### CAN 网关
 
-- 车内各模块（发动机/电驱、车门、空调、仪表等）通过 **CAN 总线**交换信号（报文 ID + 数据字节）。
-- **网关（Gateway）** 相当于车内路由器：不同域（动力、车身、娱乐）之间的报文经网关转发与过滤，车机（IVI）一般**不能**直接向安全相关节点乱发指令。
-- 量产对接常见路径：IVI ↔（以太网/串口/CAN）↔ **网关** ↔ 各 ECU；信号定义见 OEM 提供的 **DBC**（或 ARXML），板端可用 **SocketCAN** 收发。
-- 本仓库现状：无 SocketCAN / DBC / 网关协议；车辆页按钮只改本地状态机。上板真车控时，应用层仍走 `VehicleState` 一类接口，底层替换为总线读写。
+- 车内各模块通过 **CAN** 交换信号；**网关** 做域间转发与过滤，IVI 一般不直控安全域。
+- 量产路径：IVI ↔（以太网/串口/CAN）↔ **网关** ↔ ECU；信号见 **DBC** / ARXML。
+- 本仓库：`SocketCanBus` + `IVI_CAN_*` 已可收演示帧；**无** OEM DBC / 网关协议；车辆页按钮仍可改本地状态机。
 
 #### SOME/IP
 
@@ -573,9 +580,9 @@ ivi-shell.exe
 
 | 概念 | 本项目现状 | 量产方向 |
 | --- | --- | --- |
-| CAN / 网关 | `VehicleState` 模拟；无总线 | SocketCAN + DBC；经网关收发；方向盘键 / 倒车灯 / 雷达实信号 |
-| SOME/IP | 无 | 按 OEM 服务接口订阅车况、下发车身舒适域指令 |
-| ISO 26262 | 无 | 安全分析与 ASIL 分配；IVI 仅控允许的信号；高安全域不经娱乐屏直控 |
+| CAN / 网关 | `SocketCanBus` + 演示 ID；无 DBC | 实车 DBC / 网关；方向盘键 / 倒车灯 / 雷达 |
+| SOME/IP | 无 | 按 OEM 服务接口订阅车况、下发舒适域指令 |
+| ISO 26262 | 无 | 安全分析与 ASIL；IVI 仅控允许信号 |
 
 量产协议优先级、原理、接车打通与 **2018 款柯迪亚克（MQB）硬件型号** 见：[docs/量产车机协议-柯迪亚克2018.md](docs/量产车机协议-柯迪亚克2018.md)。
 
@@ -606,12 +613,12 @@ ivi-shell.exe
 | 导航 | 有 NAS 时 OSRM 真路线；无 NAS 时演示步骤；`ClusterNav` 跟 `NavSession` | 板端 GNSS + TTS；POI 质量依赖 Photon 数据 |
 | 电话 | `CallSession` + `apps/phone` UI 模拟拨打/接听 | HFP / ofono / 蓝牙通话实链 |
 | 收音 | `RadioSession` 网络电台拉流，非 AM/FM | 硬件 Tuner 或保留网络电台并接天线方案 |
-| 车身联动 | `VehicleState` 本地模拟速度/档位/门锁/胎压等；R 档触发倒车 | SocketCAN / DBC；方向盘键、倒车灯/雷达实信号 |
-| 倒车雷达叠加 | `parkRl/Rcl/Rcr/Rr` 正弦演示条 + 轨迹线 UI | 超声波雷达 / APA 数据驱动条形与告警 |
-| Android Auto | AOAP 链路探测；**演示投影**（`startDemo` / `IVI_AA_DEMO`）假全屏，无 TLS/视频帧 | USB Host + TLS/视频/音频完整会话（非 Google 认证前仅工程验证） |
-| CarPlay / 板端无线 | Win WLAN/蓝牙主机可用；Linux MFi(OpenSSL) 已接，**BlueZ/WLAN 主机栈未接** | 板端 BlueZ + SoftAP/WLAN；通话/媒体/导航会话对接 |
-| GPS | `GpsSource` 默认 demo 位；可选串口 NMEA | 板端 GNSS 模组 |
-| 摄像头 | 无设备时 `CameraService.demoMode` 演示帧 | V4L2 实摄像头（倒车 / 记录仪） |
+| 车身联动 | 模拟或 `SocketCanBus` 演示帧；R 档触发倒车（Orchestrator） | 实车 DBC；方向盘键、倒车灯/雷达 |
+| 倒车雷达叠加 | `parkRl/Rcl/Rcr/Rr` 正弦演示条 | 超声波 / APA 实数据 |
+| Android Auto | AOAP 探测；`startDemo` / `IVI_AA_DEMO` 假全屏 | USB Host + TLS/视频完整会话 |
+| CarPlay / 板端 | Win 主机可用；Linux MFi + USB iAP + PairAgent + `ivi-usb-host` 已接；SoftAP/完整无线会话仍薄 | SoftAP + 会话打通 |
+| GPS | demo 位或 `IVI_GPS_DEVICE` NMEA（HAL） | 板端 GNSS |
+| 摄像头 | HAL `CameraCapture`；无设备 demoMode | V4L2 实摄像头 |
 | 本地媒体 | `media/` 演示 WAV/AVI；非完整 USB/SD 库 | 扫描外置存储；编解码与音频路由 |
 | 语音 | 无 | TTS/ASR（阶段 B） |
 | CarLife | 无 | 按需再接 |
@@ -622,4 +629,4 @@ ivi-shell.exe
 
 ## 与 CarPlay / MP157 的关系
 
-Shell/HMI 可作为板端界面基础；`src/carplay/` 含无线 CarPlay 与 AirPlay 栈；`src/androidauto/` 含有线 AOAP 原型。量产认证、USB Host、板端 BlueZ 与 rootfs 见阶段 A/B/C 与 [docs/STM32MP157-烧写与部署.md](docs/STM32MP157-烧写与部署.md)。
+Shell/HMI + `src/composition` 编排；协议在 `src/carplay/`、`src/androidauto/`；通用蓝牙 `src/bluetooth/`；板 IO `src/hal/` + `board/mp157/`。量产认证、USB Host、BlueZ、rootfs 见阶段 A/B/C 与 [docs/STM32MP157-烧写与部署.md](docs/STM32MP157-烧写与部署.md)。

@@ -1,0 +1,3 @@
+SUBSYSTEM=="block", KERNEL=="mmcblk[0-9]", ACTION=="add", RUN+="/opt/ivi/ivi-tf-mount.sh add %k"
+SUBSYSTEM=="block", KERNEL=="mmcblk[0-9]p[0-9]", ACTION=="add", RUN+="/opt/ivi/ivi-tf-mount.sh add %k"
+SUBSYSTEM=="block", KERNEL=="mmcblk[0-9]*", ACTION=="remove", RUN+="/opt/ivi/ivi-tf-mount.sh remove %k"

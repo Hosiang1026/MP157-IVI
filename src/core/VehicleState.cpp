@@ -2,11 +2,31 @@
 
 #include "WeatherService.hpp"
 
+#if defined(Q_OS_LINUX)
+#include "SocketCanBus.hpp"
+#endif
+
 #include <algorithm>
 #include <QDateTime>
 #include <QRandomGenerator>
 #include <QSettings>
 #include <QtMath>
+
+namespace {
+
+quint32 canIdEnv(const char *name, quint32 fallback)
+{
+    const QByteArray raw = qgetenv(name);
+    if (raw.isEmpty())
+        return fallback;
+    bool ok = false;
+    const quint32 v = raw.startsWith("0x") || raw.startsWith("0X")
+        ? raw.mid(2).toUInt(&ok, 16)
+        : raw.toUInt(&ok, 0);
+    return ok ? v : fallback;
+}
+
+} // namespace
 
 VehicleState::VehicleState(WeatherService *weather, QObject *parent)
     : QObject(parent)
@@ -22,6 +42,7 @@ VehicleState::VehicleState(WeatherService *weather, QObject *parent)
     if (m_weather)
         connect(m_weather, &WeatherService::updated, this, &VehicleState::syncWeather);
     syncWeather();
+    startCan();
 }
 
 void VehicleState::load()
@@ -293,38 +314,115 @@ void VehicleState::advanceAlert()
     emit changed();
 }
 
+void VehicleState::startCan()
+{
+#if defined(Q_OS_LINUX)
+    const QString iface = qEnvironmentVariable("IVI_CAN_IFACE", QStringLiteral("can0")).trimmed();
+    if (iface.isEmpty())
+        return;
+    bool ok = false;
+    const int bitrate = qEnvironmentVariableIntValue("IVI_CAN_BITRATE", &ok);
+    m_can = new SocketCanBus(this);
+    connect(m_can, &SocketCanBus::frameReceived, this, &VehicleState::onCanFrame);
+    m_can->start(iface, ok && bitrate > 0 ? bitrate : 500000);
+#endif
+}
+
+void VehicleState::onCanFrame(quint32 id, const QByteArray &data, bool)
+{
+    const quint32 idSpeed = canIdEnv("IVI_CAN_ID_SPEED", 0x100);
+    const quint32 idBody = canIdEnv("IVI_CAN_ID_BODY", 0x101);
+    const quint32 idTire = canIdEnv("IVI_CAN_ID_TIRE", 0x102);
+    const quint32 idPark = canIdEnv("IVI_CAN_ID_PARK", 0x103);
+    bool dirty = false;
+
+    if (id == idSpeed && data.size() >= 3) {
+        const int speed = int(uchar(data.at(0))) | (int(uchar(data.at(1))) << 8);
+        m_speed = qBound(0, speed, 300);
+        switch (uchar(data.at(2))) {
+        case 0: m_gear = QStringLiteral("P"); break;
+        case 1: m_gear = QStringLiteral("R"); break;
+        case 2: m_gear = QStringLiteral("N"); break;
+        default: m_gear = QStringLiteral("D"); break;
+        }
+        dirty = true;
+    } else if (id == idBody && data.size() >= 3) {
+        m_fuel = qBound(0, int(uchar(data.at(0))), 100);
+        m_coolant = qBound(40, int(uchar(data.at(1))), 130);
+        m_batteryVoltage = qBound(10.0, 10.0 + uchar(data.at(2)) * 0.1, 16.0);
+        m_rangeKm = qMax(20, qRound(m_fuel * 6.1));
+        dirty = true;
+    } else if (id == idTire && data.size() >= 4) {
+        m_tireFl = uchar(data.at(0)) / 50.0;
+        m_tireFr = uchar(data.at(1)) / 50.0;
+        m_tireRl = uchar(data.at(2)) / 50.0;
+        m_tireRr = uchar(data.at(3)) / 50.0;
+        dirty = true;
+    } else if (id == idPark && data.size() >= 4) {
+        m_parkRl = uchar(data.at(0)) / 255.0;
+        m_parkRcl = uchar(data.at(1)) / 255.0;
+        m_parkRcr = uchar(data.at(2)) / 255.0;
+        m_parkRr = uchar(data.at(3)) / 255.0;
+        dirty = true;
+    } else {
+        return;
+    }
+
+    m_canLastMs = QDateTime::currentMSecsSinceEpoch();
+    if (!m_canLive) {
+        m_canLive = true;
+        dirty = true;
+    }
+    if (dirty)
+        emit changed();
+}
+
 void VehicleState::tick()
 {
     bool dirty = false;
-    if (m_gear == QStringLiteral("D")) {
-        m_speed += m_dir;
-        if (m_speed >= 125 || m_speed <= 22)
-            m_dir = -m_dir;
-        dirty = true;
-    } else if (m_gear == QStringLiteral("R") && m_speed != 6) {
-        m_speed = 6;
-        dirty = true;
-    } else if ((m_gear == QStringLiteral("P") || m_gear == QStringLiteral("N")) && m_speed != 0) {
-        m_speed = 0;
+    if (m_canLive && m_canLastMs > 0
+        && QDateTime::currentMSecsSinceEpoch() - m_canLastMs > 2000) {
+        m_canLive = false;
         dirty = true;
     }
 
-    if (m_gear == QStringLiteral("R")) {
-        ++m_parkTick;
-        const qreal t = m_parkTick * 0.12;
-        auto wave = [](qreal t, qreal phase, qreal bias) {
-            const qreal v = 0.22 + 0.55 * (0.5 + 0.5 * qSin(t + phase)) + bias;
-            return qBound(0.0, v, 1.0);
-        };
-        m_parkRl = wave(t, 0.0, 0.05);
-        m_parkRcl = wave(t, 1.1, 0.12);
-        m_parkRcr = wave(t, 2.3, 0.08);
-        m_parkRr = wave(t, 3.4, 0.02);
-        dirty = true;
-    } else if (m_parkRl > 0 || m_parkRcl > 0 || m_parkRcr > 0 || m_parkRr > 0) {
-        m_parkRl = m_parkRcl = m_parkRcr = m_parkRr = 0;
-        m_parkTick = 0;
-        dirty = true;
+    if (!m_canLive) {
+        if (m_doorAjar || m_handbrakeOn) {
+            if (m_gear != QStringLiteral("P") || m_speed != 0) {
+                m_gear = QStringLiteral("P");
+                m_speed = 0;
+                dirty = true;
+            }
+        } else if (m_gear == QStringLiteral("D")) {
+            m_speed += m_dir;
+            if (m_speed >= 125 || m_speed <= 22)
+                m_dir = -m_dir;
+            dirty = true;
+        } else if (m_gear == QStringLiteral("R") && m_speed != 6) {
+            m_speed = 6;
+            dirty = true;
+        } else if ((m_gear == QStringLiteral("P") || m_gear == QStringLiteral("N")) && m_speed != 0) {
+            m_speed = 0;
+            dirty = true;
+        }
+
+        if (m_gear == QStringLiteral("R")) {
+            ++m_parkTick;
+            const qreal t = m_parkTick * 0.12;
+            auto wave = [](qreal t, qreal phase, qreal bias) {
+                const qreal v = 0.22 + 0.55 * (0.5 + 0.5 * qSin(t + phase)) + bias;
+                return qBound(0.0, v, 1.0);
+            };
+            m_parkRl = wave(t, 0.0, 0.05);
+            m_parkRcl = wave(t, 1.1, 0.12);
+            m_parkRcr = wave(t, 2.3, 0.08);
+            m_parkRr = wave(t, 3.4, 0.02);
+            dirty = true;
+        } else if (m_parkRl > 0 || m_parkRcl > 0 || m_parkRcr > 0 || m_parkRr > 0) {
+            m_parkRl = m_parkRcl = m_parkRcr = m_parkRr = 0;
+            m_parkTick = 0;
+            dirty = true;
+        }
     }
 
     if (m_speed > 0) {
@@ -475,6 +573,8 @@ qreal VehicleState::parkRl() const { return m_parkRl; }
 qreal VehicleState::parkRcl() const { return m_parkRcl; }
 qreal VehicleState::parkRcr() const { return m_parkRcr; }
 qreal VehicleState::parkRr() const { return m_parkRr; }
+
+bool VehicleState::canLive() const { return m_canLive; }
 
 bool VehicleState::parkAlert() const
 {

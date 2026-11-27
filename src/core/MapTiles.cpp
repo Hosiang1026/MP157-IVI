@@ -21,7 +21,7 @@
 namespace {
 constexpr int kTileSize = 256;
 constexpr char kDefaultRemote[] =
-    "http://127.0.0.1:1999/styles/basic-preview/{z}/{x}/{y}.png";
+    "http://127.0.0.1:8080/data/hangzhou/{z}/{x}/{y}.png";
 }
 
 QString MapTiles::envOr(const char *key, const QString &fallback)
@@ -37,7 +37,7 @@ QString MapTiles::resolveTileTemplate()
         return direct;
     const QString host = envOr("IVI_NAS_HOST", {});
     if (!host.isEmpty())
-        return QStringLiteral("http://%1:8080/styles/basic-preview/{z}/{x}/{y}.png").arg(host);
+        return QStringLiteral("http://%1:8080/data/hangzhou/{z}/{x}/{y}.png").arg(host);
     return QString::fromLatin1(kDefaultRemote);
 }
 
@@ -440,8 +440,8 @@ void MapTiles::probeRemote()
         reply->deleteLater();
         const bool ok = reply->error() == QNetworkReply::NoError
             && reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt() == 200;
-        const int minZ = ok ? 5 : 12;
-        const int maxZ = ok ? 18 : 14;
+        const int minZ = ok ? 12 : 12;
+        const int maxZ = ok ? 16 : 16;
         bool rangeChanged = false;
         if (m_minZoom != minZ || m_maxZoom != maxZ) {
             m_minZoom = minZ;
@@ -512,14 +512,20 @@ int MapTiles::tileCount(int z) const
 QString MapTiles::detectTileRoot() const
 {
     const QString appDir = QCoreApplication::applicationDirPath();
-    const QStringList candidates = {
+    const QString iviRoot = qEnvironmentVariable("IVI_ROOT").trimmed();
+    QStringList candidates = {
         QDir(appDir).filePath(QStringLiteral("maps/tiles")),
         QDir(appDir).filePath(QStringLiteral("../share/mp157-ivi/maps/tiles")),
-        QStringLiteral("/opt/ivi/maps/tiles"),
     };
+    if (!iviRoot.isEmpty())
+        candidates.prepend(QDir(iviRoot).filePath(QStringLiteral("maps/tiles")));
     for (const QString &candidate : candidates) {
         const QString root = QDir(candidate).absolutePath();
-        if (QDir(root).exists())
+        QDir dir(root);
+        if (!dir.exists())
+            continue;
+        const QStringList zooms = dir.entryList(QDir::Dirs | QDir::NoDotAndDotDot);
+        if (!zooms.isEmpty())
             return root;
     }
     return QDir(appDir).filePath(QStringLiteral("maps/tiles"));

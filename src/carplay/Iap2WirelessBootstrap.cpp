@@ -4,6 +4,7 @@
 #include "Iap2LinkSession.hpp"
 #include "Iap2Wire.hpp"
 
+#include <QThread>
 #include <QVector>
 #include <chrono>
 
@@ -229,8 +230,19 @@ Iap2WirelessBootstrap::Result Iap2WirelessBootstrap::run(
         const QByteArray raw = session.recvControl(slice);
         if (raw.isEmpty()) {
             if (session.isDead()) {
-                if (result.status == Status::Ok)
+                if (result.status == Status::Ok) {
+                    // StartSession 已发出：手机常会先断 RFCOMM 再切 Wi‑Fi；继续等 AirPlay
+                    progress(onProgress,
+                             QStringLiteral("rfcomm closed after StartSession · wait AirPlay"));
+                    while (remainingMs(deadline) > 0) {
+                        if (keepAlive && !keepAlive())
+                            return result;
+                        QThread::msleep(200);
+                    }
+                    result.status = Status::TimedOut;
+                    result.error = QStringLiteral("AirPlay TCP timeout after StartSession");
                     return result;
+                }
                 return fail(Status::Dead, session.deadReason());
             }
             continue;
@@ -240,27 +252,39 @@ Iap2WirelessBootstrap::Result Iap2WirelessBootstrap::run(
             progress(onProgress, QStringLiteral("rx=0x5702"));
             if (!sendWifi(result.transportNotified))
                 return fail(Status::Failed, QStringLiteral("send wifi config failed"));
-        } else if (mid == Iap2Protocol::kCarPlayAvailability) {
-            progress(onProgress, QStringLiteral("rx=0x4300"));
-            const QByteArray startFrame = Iap2Protocol::buildCarPlayStartSessionWireless(start);
-            if (!session.sendControl(startFrame))
-                return fail(Status::Failed, QStringLiteral("send start session failed"));
-            ++result.startSessionsSent;
-            progress(onProgress,
-                     QStringLiteral("tx=0x4301 hex=%1").arg(QString::fromLatin1(startFrame.toHex())));
-            result.status = Status::Ok;
-            if (!(keepAlive && keepAlive()))
-                return result;
-        } else if (mid == Iap2Protocol::kWirelessCarPlayUpdate) {
-            quint8 avail = 0xff;
-            QVector<QPair<quint16, QByteArray>> params;
-            if (Iap2Body::parseParams(raw.mid(Iap2Wire::kCsmHeaderBytes), &params)) {
-                for (const auto &p : params) {
-                    if (p.first == 0 && !p.second.isEmpty())
-                        avail = quint8(p.second[0]);
+        } else if (mid == Iap2Protocol::kWirelessCarPlayUpdate
+                   || mid == Iap2Protocol::kCarPlayAvailability) {
+            quint8 avail = 1;
+            if (mid == Iap2Protocol::kWirelessCarPlayUpdate) {
+                avail = 0xff;
+                QVector<QPair<quint16, QByteArray>> params;
+                if (Iap2Body::parseParams(raw.mid(Iap2Wire::kCsmHeaderBytes), &params)) {
+                    for (const auto &p : params) {
+                        if (p.first == 0 && !p.second.isEmpty())
+                            avail = quint8(p.second[0]);
+                    }
                 }
+                progress(onProgress, QStringLiteral("rx=0x4e0d available=%1").arg(avail));
+            } else {
+                progress(onProgress, QStringLiteral("rx=0x4300"));
             }
-            progress(onProgress, QStringLiteral("rx=0x4e0d available=%1").arg(avail));
+            // 与电脑端成功路径一致：等手机 0x4300 再发 StartSession，不要在 0x4e0d 抢发
+            const bool shouldStart = (mid == Iap2Protocol::kCarPlayAvailability)
+                && result.startSessionsSent == 0;
+            if (avail == 0) {
+                progress(onProgress, QStringLiteral("carplay unavailable"));
+            } else if (shouldStart && result.startSessionsSent < 3) {
+                const QByteArray startFrame = Iap2Protocol::buildCarPlayStartSessionWireless(start);
+                if (!session.sendControl(startFrame))
+                    return fail(Status::Failed, QStringLiteral("send start session failed"));
+                ++result.startSessionsSent;
+                progress(onProgress,
+                         QStringLiteral("tx=0x4301 hex=%1")
+                             .arg(QString::fromLatin1(startFrame.toHex())));
+                result.status = Status::Ok;
+            }
+            if (result.status == Status::Ok && keepAlive && !keepAlive())
+                return result;
         } else if (mid == Iap2Protocol::kDeviceTransportIdentifier) {
             result.transportNotified = true;
             progress(onProgress, QStringLiteral("rx=0x4e0e"));

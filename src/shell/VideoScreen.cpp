@@ -1,5 +1,7 @@
 #include "VideoScreen.hpp"
 
+#include "AudioFocus.hpp"
+
 #include <QCoreApplication>
 #include <QDir>
 #include <QFile>
@@ -35,6 +37,33 @@ bool VideoScreen::playing() const
     return m_playing;
 }
 
+void VideoScreen::setAudioFocus(AudioFocus *audio)
+{
+    if (m_audio == audio)
+        return;
+    if (m_audio)
+        disconnect(m_audio, nullptr, this, nullptr);
+    m_audio = audio;
+    if (m_audio) {
+        connect(m_audio, &AudioFocus::ownerChanged, this, [this] {
+            if (m_playing && m_audio->owner() != QLatin1String("video"))
+                setPlaying(false);
+        });
+    }
+    emit audioFocusChanged();
+    syncAudioFocus();
+}
+
+void VideoScreen::syncAudioFocus()
+{
+    if (!m_audio)
+        return;
+    if (m_playing)
+        m_audio->request(QStringLiteral("video"), m_audio->mediaPriority());
+    else
+        m_audio->release(QStringLiteral("video"));
+}
+
 void VideoScreen::setPlaying(bool value)
 {
     if (m_playing == value)
@@ -46,6 +75,7 @@ void VideoScreen::setPlaying(bool value)
         m_timer.start();
     else
         m_timer.stop();
+    syncAudioFocus();
     emit playingChanged();
     update();
 }

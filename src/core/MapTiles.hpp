@@ -136,9 +136,9 @@ private:
     QString m_photonUrl;
     bool m_useRemote = false;
     bool m_hasLocal = false;
-    int m_zoom = 14;
+    int m_zoom = 15;
     int m_minZoom = 12;
-    int m_maxZoom = 14;
+    int m_maxZoom = 16;
     double m_centerLat = 30.2630;
     double m_centerLon = 120.1425;
     double m_vehicleLat = 30.2630;

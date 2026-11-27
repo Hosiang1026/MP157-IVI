@@ -1,7 +1,5 @@
 #include "FileBrowser.hpp"
 
-#include "MediaSession.hpp"
-
 #include <QCoreApplication>
 #include <QDateTime>
 #include <QDir>
@@ -53,9 +51,8 @@ QString formatSize(qint64 bytes)
 
 }
 
-FileBrowser::FileBrowser(MediaSession *media, QObject *parent)
+FileBrowser::FileBrowser(QObject *parent)
     : QObject(parent)
-    , m_media(media)
     , m_shareStatus(QStringLiteral("未开启"))
 {
     rebuildRoots();
@@ -337,8 +334,8 @@ bool FileBrowser::removeEntry(const QString &name)
     if (ok) {
         setLastEvent(QStringLiteral("已删除 %1").arg(name));
         reloadEntries();
-        if (m_media && (m_rootId == QLatin1String("music") || m_rootId == QLatin1String("inbox")))
-            m_media->rescan();
+        if (m_rootId == QLatin1String("music") || m_rootId == QLatin1String("inbox"))
+            emit mediaRescanRequested();
     }
     return ok;
 }
@@ -420,8 +417,8 @@ bool FileBrowser::copyEntry(const QString &name, const QString &destRootId)
                               }
                               return destRootId;
                           }()));
-    if (m_media && destRootId == QLatin1String("music"))
-        m_media->rescan();
+    if (destRootId == QLatin1String("music"))
+        emit mediaRescanRequested();
     if (destRootId == m_rootId)
         reloadEntries();
     return true;
@@ -458,10 +455,7 @@ bool FileBrowser::openEntry(const QString &name)
             }
             setLastEvent(QStringLiteral("已加入音乐库"));
         }
-        if (m_media) {
-            m_media->rescan();
-            m_media->playFile(playPath);
-        }
+        emit audioOpenRequested(playPath);
         emit requestOpenApp(QStringLiteral("music"));
         return true;
     }
@@ -528,6 +522,11 @@ void FileBrowser::reloadEntries()
         item.insert(QStringLiteral("playable"),
                     kind == QLatin1String("music") || kind == QLatin1String("video"));
         item.insert(QStringLiteral("kind"), kind);
+        if (kind == QLatin1String("image")) {
+            item.insert(QStringLiteral("path"), info.absoluteFilePath());
+            item.insert(QStringLiteral("url"),
+                        QUrl::fromLocalFile(info.absoluteFilePath()).toString());
+        }
         m_entries.push_back(item);
     }
     emit entriesChanged();
@@ -691,8 +690,7 @@ void FileBrowser::handleRequest(QTcpSocket *sock, const QByteArray &raw)
         } else {
             setLastEvent(QStringLiteral("收到 %1").arg(saved));
             reloadEntries();
-            if (m_media)
-                m_media->rescan();
+            emit mediaRescanRequested();
             const QByteArray json =
                 QByteArray("{\"ok\":true,\"name\":\"") + saved.toUtf8() + "\"}";
             sock->write(httpResponse(200, "OK", json, "application/json; charset=utf-8"));

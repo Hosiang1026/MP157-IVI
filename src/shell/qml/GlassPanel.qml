@@ -1,5 +1,4 @@
 import QtQuick
-import QtQuick.Effects
 
 Item {
     id: root
@@ -13,52 +12,8 @@ Item {
     property bool sheen: true
 
     readonly property real hairline: 1 / Screen.devicePixelRatio
-    readonly property point srcOrigin: sourceItem ? mapToItem(sourceItem, 0, 0) : Qt.point(0, 0)
 
-    function refresh() { grab.scheduleUpdate() }
-
-    onWidthChanged: refresh()
-    onHeightChanged: refresh()
-    onXChanged: refresh()
-    onYChanged: refresh()
-    onVisibleChanged: if (visible) refresh()
-    onSourceItemChanged: refresh()
-    onSrcOriginChanged: refresh()
-
-    ShaderEffectSource {
-        id: grab
-        anchors.fill: parent
-        sourceItem: root.sourceItem
-        sourceRect: Qt.rect(root.srcOrigin.x, root.srcOrigin.y, Math.max(1, root.width), Math.max(1, root.height))
-        hideSource: false
-        live: false
-        visible: false
-        textureMirroring: ShaderEffectSource.NoMirroring
-    }
-
-    MultiEffect {
-        anchors.fill: parent
-        source: grab
-        blurEnabled: true
-        blur: root.blurAmount
-        blurMax: root.blurMax
-        autoPaddingEnabled: false
-        maskEnabled: true
-        maskSource: mask
-    }
-
-    Item {
-        id: mask
-        width: root.width
-        height: root.height
-        layer.enabled: true
-        visible: false
-        Rectangle {
-            anchors.fill: parent
-            radius: root.radius
-            color: "#FFFFFF"
-        }
-    }
+    function refresh() { }
 
     Rectangle {
         anchors.fill: parent

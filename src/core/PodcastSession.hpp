@@ -8,7 +8,6 @@
 #include <QVariantList>
 
 class AudioFocus;
-class MediaSession;
 
 class PodcastSession : public QObject {
     Q_OBJECT
@@ -24,7 +23,7 @@ class PodcastSession : public QObject {
     Q_PROPERTY(QVariantList episodes READ episodes NOTIFY episodesChanged)
     Q_PROPERTY(bool loading READ loading NOTIFY loadingChanged)
 public:
-    PodcastSession(AudioFocus *audio, MediaSession *media, QObject *parent = nullptr);
+    PodcastSession(AudioFocus *audio, QObject *parent = nullptr);
     ~PodcastSession() override;
 
     bool playing() const { return m_player.playing(); }
@@ -72,7 +71,6 @@ private:
     void parseRss(const QByteArray &data);
 
     AudioFocus *m_audio = nullptr;
-    MediaSession *m_media = nullptr;
     FfmpegUrlPlayer m_player;
     QNetworkAccessManager m_net;
     QVariantList m_podcastFeeds;

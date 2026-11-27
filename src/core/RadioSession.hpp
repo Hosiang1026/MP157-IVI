@@ -9,7 +9,6 @@
 #include <QVariantList>
 
 class AudioFocus;
-class MediaSession;
 
 class RadioSession : public QObject {
     Q_OBJECT
@@ -22,7 +21,7 @@ class RadioSession : public QObject {
     Q_PROPERTY(int filterMode READ filterMode WRITE setFilterMode NOTIFY filterModeChanged)
     Q_PROPERTY(bool reconnecting READ reconnecting NOTIFY reconnectingChanged)
 public:
-    RadioSession(AudioFocus *audio, MediaSession *media, QObject *parent = nullptr);
+    RadioSession(AudioFocus *audio, QObject *parent = nullptr);
     ~RadioSession() override;
 
     bool playing() const { return m_player.playing(); }
@@ -65,7 +64,6 @@ private:
     QVariantMap stationAt(int index) const;
 
     AudioFocus *m_audio = nullptr;
-    MediaSession *m_media = nullptr;
     FfmpegUrlPlayer m_player;
     QVariantList m_allStations;
     QVariantList m_stations;

@@ -11,6 +11,7 @@ Window {
     color: "#000000"
 
     property bool lockActive: false
+    property bool chromeReady: false
     readonly property bool projectionFullscreen: (stage.currentId === "carplay" && CarPlaySession.hasVideo)
         || (stage.currentId === "androidauto" && AndroidAutoSession.hasVideo)
     readonly property bool lockBlocked: MediaSession.playing
@@ -86,6 +87,8 @@ Window {
     Item {
         id: desktopBg
         anchors.fill: parent
+        visible: !bootSplash.visible
+        opacity: bootSplash.visible ? 0 : 1
 
         Image {
             id: wall
@@ -94,7 +97,10 @@ Window {
             fillMode: Image.PreserveAspectCrop
             cache: true
             asynchronous: true
-            mipmap: true
+            mipmap: false
+            smooth: false
+            sourceSize.width: 1024
+            sourceSize.height: 600
             onStatusChanged: {
                 if (status === Image.Ready) {
                     if (home)
@@ -105,12 +111,33 @@ Window {
             }
         }
 
-        WeatherFx {
+        Loader {
             anchors.fill: parent
-            wallpaper: wall
-            pagePos: home.pagePos
-            active: !stage.opened || Weather.preview.length > 0
+            active: window.chromeReady
+            sourceComponent: Component {
+                WeatherFx {
+                    anchors.fill: parent
+                    wallpaper: wall
+                    pagePos: desktopUi.weatherPagePos
+                    pageMoving: desktopUi.weatherPageMoving
+                    active: SystemState.weatherFxEnabled && desktopUi.weatherFxActive && !bootSplash.visible
+                }
+            }
         }
+    }
+
+    Timer {
+        id: chromeKick
+        interval: 900
+        repeat: false
+        onTriggered: window.chromeReady = true
+    }
+
+    Timer {
+        id: prewarmKick
+        interval: 1400
+        repeat: false
+        onTriggered: stage.prewarm()
     }
 
     Component.onCompleted: {
@@ -118,6 +145,7 @@ Window {
             visibility = Window.FullScreen
         CarPlaySession.nightMode = SystemState.dark
         keyScope.forceActiveFocus()
+        chromeKick.start()
     }
 
     Connections {
@@ -423,19 +451,28 @@ Window {
         }
     }
 
-    StatusBar {
-        id: statusBar
+    readonly property var trayApps: stage.running.length > 0 ? stage.running : stage.background
+
+    Loader {
+        id: statusBarLoader
         anchors.top: parent.top
         anchors.left: parent.left
         anchors.right: parent.right
-        height: statusBar.barH
+        height: item ? item.barH : 40
         z: 5
-        visible: !window.projectionFullscreen && !CameraService.reverseActive
-        darkContent: stage.opened
-        running: stage.background
-        runningAll: stage.running
-        onOpenApp: function (entry) { stage.open(entry) }
-        onDismissApp: function (id) { stage.dismiss(id) }
+        active: window.chromeReady
+        sourceComponent: Component {
+            StatusBar {
+                width: statusBarLoader.width
+                height: barH
+                visible: !bootSplash.visible && !window.projectionFullscreen && !CameraService.reverseActive
+                darkContent: stage.opened
+                running: window.trayApps
+                runningAll: window.trayApps
+                onOpenApp: function (entry) { stage.open(entry) }
+                onDismissApp: function (id) { stage.dismiss(id) }
+            }
+        }
     }
 
     Connections {
@@ -449,10 +486,11 @@ Window {
 
     Item {
         id: appTray
-        anchors.top: statusBar.bottom
+        anchors.top: statusBarLoader.bottom
         anchors.left: parent.left
         anchors.right: parent.right
-        height: statusBar.drawerOpen && stage.running.length > 0 ? statusBar.trayH : 0
+        height: statusBarLoader.item && statusBarLoader.item.drawerOpen && window.trayApps.length > 0
+                ? statusBarLoader.item.trayH : 0
         visible: height > 0.5
         clip: true
         z: 5
@@ -500,8 +538,10 @@ Window {
                     lastDy = 0
                     lastVy = 0
                 } else if (moved) {
-                    if (lastDy < -16 || lastVy < -380)
-                        statusBar.drawerOpen = false
+                    if (lastDy < -16 || lastVy < -380) {
+                        if (statusBarLoader.item)
+                            statusBarLoader.item.drawerOpen = false
+                    }
                 }
             }
             onTranslationChanged: {
@@ -519,7 +559,7 @@ Window {
             spacing: 14
             z: 1
             Repeater {
-                model: stage.running
+                model: window.trayApps
                 delegate: Rectangle {
                     width: 48
                     height: 48
@@ -556,10 +596,16 @@ Window {
     }
 
     Item {
+        id: desktopUi
         anchors.top: window.projectionFullscreen ? parent.top : appTray.bottom
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.bottom: parent.bottom
+        visible: !bootSplash.visible
+        readonly property bool homeLive: home.visible && !stage.opened
+        readonly property real weatherPagePos: homeLive ? home.pagePos : 1
+        readonly property bool weatherPageMoving: homeLive && home.pageMoving
+        readonly property bool weatherFxActive: !stage.opened
 
         HomeScreen {
             id: home
@@ -577,10 +623,11 @@ Window {
 
         MouseArea {
             anchors.fill: parent
-            enabled: statusBar.drawerOpen
+            enabled: statusBarLoader.item && statusBarLoader.item.drawerOpen
             z: 100
             onPressed: function (mouse) {
-                statusBar.drawerOpen = false
+                if (statusBarLoader.item)
+                    statusBarLoader.item.drawerOpen = false
                 mouse.accepted = false
             }
         }
@@ -870,15 +917,117 @@ Window {
         }
     }
 
-    LockScreen {
-        id: lockScreen
+    Loader {
+        anchors.fill: parent
         z: 95
-        active: window.lockActive
-        onUnlockRequested: window.dismissLock()
+        active: window.chromeReady
+        sourceComponent: Component {
+            LockScreen {
+                active: window.lockActive
+                onUnlockRequested: window.dismissLock()
+            }
+        }
+    }
+
+    Rectangle {
+        anchors.fill: parent
+        z: 110
+        visible: BluetoothMediaHub.pairPending
+        color: "#99000000"
+
+        Rectangle {
+            width: 420
+            height: 280
+            radius: 18
+            anchors.centerIn: parent
+            color: "#F2F2F7"
+
+            Column {
+                anchors.centerIn: parent
+                spacing: 18
+                width: parent.width - 48
+
+                Text {
+                    width: parent.width
+                    horizontalAlignment: Text.AlignHCenter
+                    text: "蓝牙配对请求"
+                    color: "#1C1C1E"
+                    font.pixelSize: 22
+                    font.bold: true
+                }
+
+                Text {
+                    width: parent.width
+                    horizontalAlignment: Text.AlignHCenter
+                    text: BluetoothMediaHub.pairDeviceName
+                    color: "#3A3A3C"
+                    font.pixelSize: 16
+                    elide: Text.ElideRight
+                }
+
+                Text {
+                    width: parent.width
+                    horizontalAlignment: Text.AlignHCenter
+                    text: BluetoothMediaHub.pairPasskey
+                    color: "#1C1C1E"
+                    font.pixelSize: 42
+                    font.bold: true
+                }
+
+                Text {
+                    width: parent.width
+                    horizontalAlignment: Text.AlignHCenter
+                    text: "请确认与手机上的配对码一致"
+                    color: "#8E8E93"
+                    font.pixelSize: 14
+                }
+
+                Row {
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    spacing: 16
+
+                    Rectangle {
+                        width: 140
+                        height: 48
+                        radius: 12
+                        color: "#E5E5EA"
+                        Text {
+                            anchors.centerIn: parent
+                            text: "拒绝"
+                            color: "#FF3B30"
+                            font.pixelSize: 17
+                        }
+                        MouseArea {
+                            anchors.fill: parent
+                            onClicked: BluetoothMediaHub.rejectPair()
+                        }
+                    }
+
+                    Rectangle {
+                        width: 140
+                        height: 48
+                        radius: 12
+                        color: "#007AFF"
+                        Text {
+                            anchors.centerIn: parent
+                            text: "配对"
+                            color: "#FFFFFF"
+                            font.pixelSize: 17
+                            font.bold: true
+                        }
+                        MouseArea {
+                            anchors.fill: parent
+                            onClicked: BluetoothMediaHub.acceptPair()
+                        }
+                    }
+                }
+            }
+        }
     }
 
     BootSplash {
         id: bootSplash
         anchors.fill: parent
+        onFinished: prewarmKick.start()
     }
 }

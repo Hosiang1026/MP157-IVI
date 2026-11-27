@@ -1,0 +1,71 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<osm version='0.6' generator='mp157-ivi'>
+  <node id='1' lat='30.2500' lon='120.1200'/>
+  <node id='2' lat='30.2500' lon='120.1400'/>
+  <node id='3' lat='30.2500' lon='120.1600'/>
+  <node id='4' lat='30.2500' lon='120.1800'/>
+  <node id='5' lat='30.2600' lon='120.1200'/>
+  <node id='6' lat='30.2600' lon='120.1400'/>
+  <node id='7' lat='30.2600' lon='120.1600'/>
+  <node id='8' lat='30.2600' lon='120.1800'/>
+  <node id='9' lat='30.2700' lon='120.1200'/>
+  <node id='10' lat='30.2700' lon='120.1400'/>
+  <node id='11' lat='30.2700' lon='120.1600'/>
+  <node id='12' lat='30.2700' lon='120.1800'/>
+  <node id='13' lat='30.2800' lon='120.1200'/>
+  <node id='14' lat='30.2800' lon='120.1400'/>
+  <node id='15' lat='30.2800' lon='120.1600'/>
+  <node id='16' lat='30.2800' lon='120.1800'/>
+  <node id='17' lat='30.2630' lon='120.1425'/>
+  <node id='18' lat='30.2741' lon='120.1551'/>
+  <node id='19' lat='30.2680' lon='120.1500'/>
+  <node id='20' lat='30.2550' lon='120.1300'/>
+  <way id='101'>
+    <nd ref='1'/><nd ref='2'/><nd ref='3'/><nd ref='4'/>
+    <tag k='highway' v='primary'/><tag k='name' v='江南大道'/><tag k='maxspeed' v='60'/>
+  </way>
+  <way id='102'>
+    <nd ref='5'/><nd ref='6'/><nd ref='7'/><nd ref='8'/>
+    <tag k='highway' v='primary'/><tag k='name' v='天目山路'/><tag k='maxspeed' v='60'/>
+  </way>
+  <way id='103'>
+    <nd ref='9'/><nd ref='10'/><nd ref='11'/><nd ref='12'/>
+    <tag k='highway' v='primary'/><tag k='name' v='文一路'/><tag k='maxspeed' v='60'/>
+  </way>
+  <way id='104'>
+    <nd ref='13'/><nd ref='14'/><nd ref='15'/><nd ref='16'/>
+    <tag k='highway' v='primary'/><tag k='name' v='文三路'/><tag k='maxspeed' v='60'/>
+  </way>
+  <way id='105'>
+    <nd ref='1'/><nd ref='5'/><nd ref='9'/><nd ref='13'/>
+    <tag k='highway' v='secondary'/><tag k='name' v='古翠路'/><tag k='maxspeed' v='50'/>
+  </way>
+  <way id='106'>
+    <nd ref='2'/><nd ref='6'/><nd ref='10'/><nd ref='14'/>
+    <tag k='highway' v='secondary'/><tag k='name' v='学院路'/><tag k='maxspeed' v='50'/>
+  </way>
+  <way id='107'>
+    <nd ref='3'/><nd ref='7'/><nd ref='11'/><nd ref='15'/>
+    <tag k='highway' v='secondary'/><tag k='name' v='教工路'/><tag k='maxspeed' v='50'/>
+  </way>
+  <way id='108'>
+    <nd ref='4'/><nd ref='8'/><nd ref='12'/><nd ref='16'/>
+    <tag k='highway' v='secondary'/><tag k='name' v='莫干山路'/><tag k='maxspeed' v='50'/>
+  </way>
+  <way id='109'>
+    <nd ref='6'/><nd ref='17'/><nd ref='19'/><nd ref='18'/><nd ref='11'/>
+    <tag k='highway' v='tertiary'/><tag k='name' v='黄龙路'/><tag k='maxspeed' v='40'/>
+  </way>
+  <way id='110'>
+    <nd ref='5'/><nd ref='20'/><nd ref='2'/>
+    <tag k='highway' v='residential'/><tag k='name' v='翠苑路'/><tag k='maxspeed' v='30'/>
+  </way>
+  <way id='111'>
+    <nd ref='17'/><nd ref='10'/>
+    <tag k='highway' v='residential'/><tag k='name' v='黄龙体育中心路'/><tag k='maxspeed' v='30'/>
+  </way>
+  <way id='112'>
+    <nd ref='18'/><nd ref='15'/>
+    <tag k='highway' v='residential'/><tag k='name' v='武林路'/><tag k='maxspeed' v='30'/>
+  </way>
+</osm>

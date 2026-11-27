@@ -1,16 +1,10 @@
 #include "GpsSource.hpp"
 
+#include "GpsSerialPort.hpp"
+
 #include <QDateTime>
-#include <QProcess>
 #include <QSettings>
 #include <QtMath>
-
-#ifdef Q_OS_WIN
-#ifndef WIN32_LEAN_AND_MEAN
-#define WIN32_LEAN_AND_MEAN
-#endif
-#include <windows.h>
-#endif
 
 GpsSource::GpsSource(QObject *parent)
     : QObject(parent)
@@ -125,12 +119,14 @@ void GpsSource::loadSettings()
     QSettings settings;
     settings.beginGroup(QStringLiteral("gps"));
     m_enabled = settings.value(QStringLiteral("enabled"), false).toBool();
-    m_demoMode = settings.value(QStringLiteral("demoMode"), true).toBool();
 #ifdef Q_OS_LINUX
-    m_device = settings.value(QStringLiteral("device"), QStringLiteral("/dev/ttyAMA0")).toString();
+    m_device = settings.value(QStringLiteral("device")).toString();
 #else
     m_device = settings.value(QStringLiteral("device"), QStringLiteral("COM3")).toString();
 #endif
+    const QString envDev = qEnvironmentVariable("IVI_GPS_DEVICE").trimmed();
+    const bool haveDevice = !envDev.isEmpty() || !m_device.isEmpty();
+    m_demoMode = settings.value(QStringLiteral("demoMode"), !haveDevice).toBool();
     m_baudRate = settings.value(QStringLiteral("baudRate"), 9600).toInt();
     m_lat = settings.value(QStringLiteral("lat"), 30.2741).toDouble();
     m_lon = settings.value(QStringLiteral("lon"), 120.1551).toDouble();
@@ -138,6 +134,8 @@ void GpsSource::loadSettings()
     if (m_demoMode) {
         m_hasFix = true;
         m_status = QStringLiteral("演示定位");
+    } else if (!haveDevice) {
+        m_status = QStringLiteral("未配置串口");
     }
 }
 
@@ -156,32 +154,7 @@ void GpsSource::saveSettings() const
 
 void GpsSource::configureBaud() const
 {
-#ifdef Q_OS_LINUX
-    if (m_device.isEmpty())
-        return;
-    QProcess::execute(QStringLiteral("stty"),
-                      {QStringLiteral("-F"), m_device, QString::number(m_baudRate),
-                       QStringLiteral("cs8"), QStringLiteral("-cstopb"), QStringLiteral("-parenb"),
-                       QStringLiteral("raw"), QStringLiteral("-echo")});
-#elif defined(Q_OS_WIN)
-    QString path = m_device;
-    if (!path.startsWith(QStringLiteral("\\\\.\\")))
-        path = QStringLiteral("\\\\.\\") + path;
-    HANDLE h = CreateFileW(reinterpret_cast<LPCWSTR>(path.utf16()), GENERIC_READ, 0, nullptr,
-                           OPEN_EXISTING, 0, nullptr);
-    if (h == INVALID_HANDLE_VALUE)
-        return;
-    DCB dcb{};
-    dcb.DCBlength = sizeof(dcb);
-    if (GetCommState(h, &dcb)) {
-        dcb.BaudRate = DWORD(m_baudRate);
-        dcb.ByteSize = 8;
-        dcb.Parity = NOPARITY;
-        dcb.StopBits = ONESTOPBIT;
-        SetCommState(h, &dcb);
-    }
-    CloseHandle(h);
-#endif
+    GpsSerialPort::configureBaud(m_device, m_baudRate);
 }
 
 void GpsSource::openDevice()
@@ -192,16 +165,7 @@ void GpsSource::openDevice()
         emit changed();
         return;
     }
-    configureBaud();
-#ifdef Q_OS_WIN
-    QString path = m_device;
-    if (!path.startsWith(QStringLiteral("\\\\.\\")))
-        path = QStringLiteral("\\\\.\\") + path;
-    m_port.setFileName(path);
-#else
-    m_port.setFileName(m_device);
-#endif
-    if (!m_port.open(QIODevice::ReadOnly | QIODevice::Unbuffered)) {
+    if (!m_port.open(m_device, m_baudRate)) {
         m_status = QStringLiteral("打开失败: %1").arg(m_port.errorString());
         if (m_demoMode) {
             m_hasFix = true;
@@ -216,8 +180,7 @@ void GpsSource::openDevice()
 
 void GpsSource::closeDevice()
 {
-    if (m_port.isOpen())
-        m_port.close();
+    m_port.close();
     m_buf.clear();
 }
 

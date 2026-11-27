@@ -1,7 +1,6 @@
 #include "RadioSession.hpp"
 
 #include "AudioFocus.hpp"
-#include "MediaSession.hpp"
 
 #include <QSettings>
 #include <QUrl>
@@ -20,10 +19,9 @@ QVariantMap station(const QString &name, const QString &url, const QString &genr
 
 } // namespace
 
-RadioSession::RadioSession(AudioFocus *audio, MediaSession *media, QObject *parent)
+RadioSession::RadioSession(AudioFocus *audio, QObject *parent)
     : QObject(parent)
     , m_audio(audio)
-    , m_media(media)
     , m_status(QStringLiteral("未播放"))
 {
     m_retryTimer.setSingleShot(true);
@@ -241,8 +239,6 @@ void RadioSession::startPlay(int index, bool fromUser)
         setReconnecting(false);
     }
 
-    if (m_media && m_media->playing())
-        m_media->pause();
     if (m_audio)
         m_audio->request(QStringLiteral("radio"), m_audio->radioPriority());
 

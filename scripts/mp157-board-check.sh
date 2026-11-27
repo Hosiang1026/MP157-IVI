@@ -20,7 +20,13 @@ echo "== MP157 board preflight =="
 
 check "framebuffer node" test -e /dev/fb0
 check "DRM device" sh -c 'ls /dev/dri/card* >/dev/null 2>&1'
-check "input events" sh -c 'ls /dev/input/event* >/dev/null 2>&1'
+check "touch event0" test -e /dev/input/event0
+check "user keys event1" test -e /dev/input/event1
+check "backlight" test -d /sys/class/backlight/panel-backlight
+check "alsa pcm" test -e /dev/snd/pcmC0D0p
+check "can0" test -e /sys/class/net/can0
+check "wlan0" test -e /sys/class/net/wlan0
+check "bluetooth hci0" test -e /sys/class/bluetooth/hci0
 check "network" sh -c 'ip -4 route show default >/dev/null 2>&1 || ping -c1 -W2 8.8.8.8 >/dev/null 2>&1'
 
 PROBE=""

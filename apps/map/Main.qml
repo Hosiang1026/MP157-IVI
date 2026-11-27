@@ -21,6 +21,19 @@ Item {
     readonly property var centerWorld: MapTiles.latLonToWorld(MapTiles.centerLat, MapTiles.centerLon, zoom)
     readonly property real viewCx: centerWorld.x - dragDx
     readonly property real viewCy: centerWorld.y - dragDy
+    readonly property color hudBg: "#D910141C"
+    readonly property color hudLine: "#40FFFFFF"
+    readonly property color accent: "#1A66FF"
+    readonly property int speedKmh: Math.max(0, Math.round(GpsSource.speedMps * 3.6))
+    readonly property string linkLabel: {
+        if (NavSession.usingOsrm)
+            return "OSRM 已连接"
+        if (MapTiles.useRemote)
+            return "NAS 在线"
+        if (MapTiles.hasTiles)
+            return "本地底图"
+        return "离线"
+    }
 
     function wrapTileX(x) {
         const n = tilesX
@@ -33,10 +46,10 @@ Item {
     function updateTileWindow() {
         if (width <= 0 || height <= 0 || tileSize <= 0)
             return
-        const x0 = Math.floor((viewCx - width * 0.5) / tileSize) - 1
-        const x1 = Math.ceil((viewCx + width * 0.5) / tileSize) + 1
-        const y0 = Math.floor((viewCy - height * 0.5) / tileSize) - 1
-        const y1 = Math.ceil((viewCy + height * 0.5) / tileSize) + 1
+        const x0 = Math.floor((viewCx - width * 0.5) / tileSize)
+        const x1 = Math.ceil((viewCx + width * 0.5) / tileSize)
+        const y0 = Math.floor((viewCy - height * 0.5) / tileSize)
+        const y1 = Math.ceil((viewCy + height * 0.5) / tileSize)
         if (x0 === winX0 && x1 === winX1 && y0 === winY0 && y1 === winY1)
             return
         winX0 = x0
@@ -78,10 +91,30 @@ Item {
 
     function distLabel(m) {
         if (m <= 0)
-            return ""
+            return "--"
         if (m >= 1000)
             return (m / 1000).toFixed(1) + " km"
         return m + " m"
+    }
+
+    function remainLabel() {
+        const m = NavSession.remainDistanceM > 0 ? NavSession.remainDistanceM : NavSession.distanceM
+        return "剩余 " + distLabel(m)
+    }
+
+    function etaLabel() {
+        return NavSession.etaMin > 0 ? ("预计 " + NavSession.etaMin + " 分钟") : "预计 --"
+    }
+
+    function turnGlyph() {
+        const t = NavSession.turn
+        if (t === "left")
+            return "↰"
+        if (t === "right")
+            return "↱"
+        if (t === "arrive")
+            return "●"
+        return "↑"
     }
 
     function startNav() {
@@ -102,6 +135,15 @@ Item {
         return "搜索目的地"
     }
 
+    function recenter() {
+        dragDx = 0
+        dragDy = 0
+        followVehicle = true
+        MapTiles.centerOnVehicle()
+        winX1 = -1
+        updateTileWindow()
+    }
+
     onViewCxChanged: updateTileWindow()
     onViewCyChanged: updateTileWindow()
     onZoomChanged: {
@@ -116,7 +158,46 @@ Item {
         winX1 = -1
         updateTileWindow()
     }
-    Component.onCompleted: updateTileWindow()
+    property bool e2eNavTest: false
+
+    Component.onCompleted: {
+        updateTileWindow()
+        MapTiles.zoom = 15
+        MapTiles.centerOnVehicle()
+        MapTiles.refreshTileSource()
+    }
+
+    Timer {
+        id: e2eSearch
+        interval: 900
+        running: root.e2eNavTest
+        repeat: false
+        onTriggered: {
+            MapTiles.searchRole = "destination"
+            MapTiles.searchPlaces("西湖")
+        }
+    }
+
+    Timer {
+        id: e2ePick
+        interval: 2600
+        running: root.e2eNavTest
+        repeat: false
+        onTriggered: {
+            if (MapTiles.searchResults.length > 0) {
+                const r = MapTiles.searchResults[0]
+                MapTiles.pickSearchResult(r.name, r.lat, r.lon)
+            }
+        }
+    }
+
+    Timer {
+        id: e2eGo
+        interval: 3800
+        running: root.e2eNavTest
+        repeat: false
+        onTriggered: root.startNav()
+    }
 
     Connections {
         target: MapTiles
@@ -130,7 +211,7 @@ Item {
 
     Rectangle {
         anchors.fill: parent
-        color: SystemState.dark ? "#1C1C1E" : "#E8ECE6"
+        color: "#1C1F26"
     }
 
     Item {
@@ -147,14 +228,25 @@ Item {
                 readonly property int tileY: modelData.ty
                 width: root.tileSize
                 height: root.tileSize
-                x: Math.floor(root.width * 0.5 + modelData.tx * root.tileSize - root.viewCx)
-                y: Math.floor(root.height * 0.5 + modelData.ty * root.tileSize - root.viewCy)
+                x: Math.round(root.width * 0.5 + modelData.tx * root.tileSize - root.viewCx)
+                y: Math.round(root.height * 0.5 + modelData.ty * root.tileSize - root.viewCy)
                 asynchronous: true
                 cache: true
                 fillMode: Image.Pad
+                sourceSize.width: root.tileSize
+                sourceSize.height: root.tileSize
                 source: MapTiles.tileUrl(root.zoom, tileX, tileY)
                 visible: status === Image.Ready
             }
+        }
+
+        Text {
+            anchors.centerIn: parent
+            visible: !MapTiles.hasTiles
+            z: 2
+            text: "无底图数据"
+            color: "#88A0B8"
+            font.pixelSize: 18
         }
 
         Canvas {
@@ -169,23 +261,35 @@ Item {
                 const pts = NavSession.routePoints
                 if (!pts || pts.length < 2)
                     return
-                ctx.lineCap = "round"
-                ctx.lineJoin = "round"
-                ctx.strokeStyle = "#667AFF"
-                ctx.lineWidth = 10
-                ctx.beginPath()
+                const path = []
                 for (let i = 0; i < pts.length; ++i) {
                     const x = root.markerX(pts[i].lat, pts[i].lon)
                     const y = root.markerY(pts[i].lat, pts[i].lon)
-                    if (i === 0)
-                        ctx.moveTo(x, y)
-                    else
-                        ctx.lineTo(x, y)
+                    if (x < -80 || y < -80 || x > width + 80 || y > height + 80) {
+                        if (path.length > 1) {
+                            // keep breaks for offscreen segments
+                        }
+                    }
+                    path.push([x, y])
                 }
-                ctx.stroke()
-                ctx.strokeStyle = "#007AFF"
-                ctx.lineWidth = 5
-                ctx.stroke()
+                function strokePath(color, w) {
+                    ctx.strokeStyle = color
+                    ctx.lineWidth = w
+                    ctx.lineCap = "round"
+                    ctx.lineJoin = "round"
+                    ctx.beginPath()
+                    for (let i = 0; i < path.length; ++i) {
+                        if (i === 0)
+                            ctx.moveTo(path[i][0], path[i][1])
+                        else
+                            ctx.lineTo(path[i][0], path[i][1])
+                    }
+                    ctx.stroke()
+                }
+                // 高德风：白边 + 亮蓝芯
+                strokePath("#FFFFFFFF", 14)
+                strokePath("#3377FF", 8)
+                strokePath("#66A3FF", 3)
             }
             Connections {
                 target: NavSession
@@ -210,89 +314,85 @@ Item {
                 height: 1
                 x: root.markerX(modelData.lat, modelData.lon)
                 y: root.markerY(modelData.lat, modelData.lon)
-                visible: x > -40 && x < root.width + 40 && y > -40 && y < root.height + 40
+                visible: x > -60 && x < root.width + 60 && y > -60 && y < root.height + 60
 
                 Rectangle {
+                    visible: modelData.id === "origin" || modelData.id === "destination"
                     anchors.horizontalCenter: parent.horizontalCenter
                     anchors.bottom: parent.bottom
-                    anchors.bottomMargin: modelData.id === "vehicle" ? -4 : -2
-                    width: modelData.id === "vehicle" ? 36 : 28
-                    height: width
-                    radius: width * 0.5
-                    color: SystemState.dark ? "#66FFFFFF" : "#66000000"
-                    z: -1
-                }
-
-                Rectangle {
-                    visible: modelData.id === "vehicle"
-                    anchors.centerIn: parent
-                    anchors.verticalCenterOffset: -9
-                    width: 42
-                    height: 42
-                    radius: 21
-                    color: "#40007AFF"
-                    z: -1
+                    anchors.bottomMargin: 22
+                    width: Math.max(56, labelText.implicitWidth + 20)
+                    height: 28
+                    radius: 10
+                    color: modelData.id === "origin" ? "#E61F8A4C" : "#E6C41E3A"
+                    Text {
+                        id: labelText
+                        anchors.centerIn: parent
+                        text: modelData.id === "origin" ? "起点" : (modelData.name.length ? modelData.name : "终点")
+                        color: "#FFFFFF"
+                        font.pixelSize: 14
+                        font.bold: true
+                    }
                 }
 
                 Item {
                     anchors.horizontalCenter: parent.horizontalCenter
                     anchors.bottom: parent.bottom
-                    anchors.bottomMargin: modelData.id === "vehicle" ? 2 : 0
-                    width: modelData.id === "vehicle" ? 18 : 14
+                    width: modelData.id === "vehicle" ? 30 : 16
                     height: width
                     rotation: modelData.id === "vehicle" && GpsSource.hasFix ? GpsSource.course : 0
 
-                    Rectangle {
-                        anchors.fill: parent
-                        radius: width * 0.5
-                        color: modelData.color
-                        border.color: SystemState.dark ? "#E6FFFFFF" : "#F2FFFFFF"
-                        border.width: 2.5
-                    }
-
                     Canvas {
-                        visible: modelData.id === "vehicle" && GpsSource.hasFix
-                        anchors.horizontalCenter: parent.horizontalCenter
-                        anchors.bottom: parent.top
-                        anchors.bottomMargin: -2
-                        width: 10
-                        height: 8
+                        anchors.fill: parent
+                        visible: modelData.id === "vehicle"
                         onVisibleChanged: requestPaint()
                         onWidthChanged: requestPaint()
-                        onHeightChanged: requestPaint()
                         Component.onCompleted: requestPaint()
                         onPaint: {
                             const ctx = getContext("2d")
                             if (!ctx)
                                 return
                             ctx.reset()
-                            ctx.fillStyle = modelData.color
+                            ctx.fillStyle = "#F5F8FF"
+                            ctx.strokeStyle = "#1A66FF"
+                            ctx.lineWidth = 2
                             ctx.beginPath()
                             ctx.moveTo(width * 0.5, 0)
                             ctx.lineTo(width, height)
+                            ctx.lineTo(width * 0.5, height * 0.72)
                             ctx.lineTo(0, height)
                             ctx.closePath()
                             ctx.fill()
+                            ctx.stroke()
                         }
+                    }
+
+                    Rectangle {
+                        visible: modelData.id !== "vehicle"
+                        anchors.fill: parent
+                        radius: width * 0.5
+                        color: modelData.color
+                        border.color: "#F2FFFFFF"
+                        border.width: 2
                     }
                 }
 
                 Text {
+                    visible: modelData.id !== "origin" && modelData.id !== "destination" && modelData.id !== "vehicle"
                     anchors.horizontalCenter: parent.horizontalCenter
                     anchors.bottom: parent.top
                     anchors.bottomMargin: 6
                     text: modelData.name
-                    color: SystemState.ink
-                    font.pixelSize: 12
+                    color: "#FFFFFF"
+                    font.pixelSize: 15
                     font.bold: true
                     style: Text.Outline
-                    styleColor: SystemState.dark ? "#CC000000" : "#E6FFFFFF"
+                    styleColor: "#CC000000"
                 }
             }
         }
 
         DragHandler {
-            id: dragHandler
             target: null
             acceptedButtons: Qt.LeftButton
             onActiveChanged: {
@@ -354,298 +454,186 @@ Item {
         anchors.fill: parent
         z: 10
 
-        Column {
-            anchors.left: parent.left
-            anchors.right: parent.right
+        Rectangle {
+            id: topPill
+            anchors.horizontalCenter: parent.horizontalCenter
             anchors.top: parent.top
-            anchors.leftMargin: 16
-            anchors.rightMargin: 16
-            anchors.topMargin: 16
-            spacing: 6
-            visible: !NavSession.active
+            anchors.topMargin: 12
+            width: Math.min(580, parent.width - 100)
+            height: NavSession.active ? 44 : 48
+            radius: 22
+            color: root.hudBg
+            border.color: root.hudLine
+            border.width: 1
 
-            Rectangle {
-                width: Math.min(460, parent.width)
-                radius: 12
-                color: SystemState.card
-                opacity: 0.94
-                border.color: SystemState.separator
-                border.width: 1 / Screen.devicePixelRatio
-                height: tripCol.implicitHeight + 16
+            Row {
+                anchors.fill: parent
+                anchors.leftMargin: 16
+                anchors.rightMargin: 12
+                spacing: 14
+                visible: NavSession.active
+                Text {
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: parent.width * 0.4
+                    elide: Text.ElideRight
+                    text: MapTiles.hasDestination ? MapTiles.destinationName : NavSession.destination
+                    color: "#FFFFFF"
+                    font.pixelSize: 16
+                    font.bold: true
+                }
+                Text {
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: "速度 " + root.speedKmh + " km/h"
+                    color: "#C8D2E0"
+                    font.pixelSize: 14
+                }
+                Text {
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: root.linkLabel
+                    color: "#4ADE80"
+                    font.pixelSize: 14
+                }
+            }
 
-                Column {
-                    id: tripCol
-                    anchors.left: parent.left
-                    anchors.right: parent.right
-                    anchors.top: parent.top
-                    anchors.margins: 8
-                    spacing: 6
+            Row {
+                anchors.fill: parent
+                anchors.margins: 6
+                spacing: 8
+                visible: !NavSession.active
 
-                    Row {
-                        width: parent.width
-                        spacing: 8
+                Rectangle {
+                    width: parent.width - goBtn.width - parent.spacing
+                    height: parent.height
+                    radius: 18
+                    color: "#1A222E"
+                    IosSearchField {
+                        id: searchField
+                        anchors.fill: parent
+                        anchors.margins: 2
+                        placeholder: root.roleHint()
+                        onSubmitted: MapTiles.searchPlaces(text)
+                        onCleared: root.query = ""
+                        onTextChanged: root.query = text
+                    }
+                }
+                IosPressable {
+                    id: goBtn
+                    width: 96
+                    height: parent.height
+                    enabled: MapTiles.canNavigate && !NavSession.routing
+                    opacity: enabled ? 1 : 0.45
+                    onClicked: root.startNav()
+                    Rectangle {
+                        anchors.fill: parent
+                        radius: 18
+                        color: root.accent
                         Text {
-                            width: 44
-                            anchors.verticalCenter: parent.verticalCenter
-                            text: "出发"
-                            color: SystemState.secondary
-                            font.pixelSize: 13
-                        }
-                        IosPressable {
-                            width: parent.width - 44 - parent.spacing - 72
-                            height: 36
-                            onClicked: MapTiles.searchRole = "origin"
-                            Rectangle {
-                                anchors.fill: parent
-                                radius: 8
-                                color: MapTiles.searchRole === "origin" ? "#22007AFF" : "transparent"
-                                border.color: MapTiles.searchRole === "origin" ? SystemState.tint : SystemState.separator
-                                border.width: 1
-                                Text {
-                                    anchors.left: parent.left
-                                    anchors.right: parent.right
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    anchors.leftMargin: 10
-                                    anchors.rightMargin: 8
-                                    elide: Text.ElideRight
-                                    text: MapTiles.originName
-                                    color: SystemState.ink
-                                    font.pixelSize: 14
-                                }
-                            }
-                        }
-                        IosPressable {
-                            width: 64
-                            height: 36
-                            onClicked: MapTiles.setOriginCurrent()
-                            Rectangle {
-                                anchors.fill: parent
-                                radius: 8
-                                color: MapTiles.originIsCurrent ? SystemState.tint : SystemState.card
-                                border.color: SystemState.separator
-                                border.width: MapTiles.originIsCurrent ? 0 : 1
-                                Text {
-                                    anchors.centerIn: parent
-                                    text: "定位"
-                                    color: MapTiles.originIsCurrent ? "#FFFFFF" : SystemState.ink
-                                    font.pixelSize: 13
-                                }
-                            }
-                        }
-                    }
-
-                    Repeater {
-                        model: MapTiles.waypoints
-                        delegate: Row {
-                            required property var modelData
-                            required property int index
-                            width: tripCol.width
-                            spacing: 8
-                            Text {
-                                width: 44
-                                anchors.verticalCenter: parent.verticalCenter
-                                text: "途" + (index + 1)
-                                color: SystemState.secondary
-                                font.pixelSize: 13
-                            }
-                            Text {
-                                width: parent.width - 44 - parent.spacing - 40
-                                anchors.verticalCenter: parent.verticalCenter
-                                elide: Text.ElideRight
-                                text: modelData.name
-                                color: SystemState.ink
-                                font.pixelSize: 14
-                            }
-                            IosPressable {
-                                width: 32
-                                height: 32
-                                onClicked: MapTiles.removeWaypoint(index)
-                                Text {
-                                    anchors.centerIn: parent
-                                    text: "×"
-                                    color: SystemState.danger
-                                    font.pixelSize: 18
-                                }
-                            }
-                        }
-                    }
-
-                    Row {
-                        width: parent.width
-                        spacing: 8
-                        Text {
-                            width: 44
-                            anchors.verticalCenter: parent.verticalCenter
-                            text: "目的"
-                            color: SystemState.secondary
-                            font.pixelSize: 13
-                        }
-                        IosPressable {
-                            width: parent.width - 44 - parent.spacing
-                            height: 36
-                            onClicked: MapTiles.searchRole = "destination"
-                            Rectangle {
-                                anchors.fill: parent
-                                radius: 8
-                                color: MapTiles.searchRole === "destination" ? "#22007AFF" : "transparent"
-                                border.color: MapTiles.searchRole === "destination" ? SystemState.tint : SystemState.separator
-                                border.width: 1
-                                Text {
-                                    anchors.left: parent.left
-                                    anchors.right: parent.right
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    anchors.leftMargin: 10
-                                    anchors.rightMargin: 8
-                                    elide: Text.ElideRight
-                                    text: MapTiles.hasDestination ? MapTiles.destinationName : "输入地址名称"
-                                    color: MapTiles.hasDestination ? SystemState.ink : SystemState.secondary
-                                    font.pixelSize: 14
-                                }
-                            }
-                        }
-                    }
-
-                    Row {
-                        width: parent.width
-                        spacing: 8
-
-                        Rectangle {
-                            width: parent.width - navBtn.width - viaBtn.width - parent.spacing * 2
-                            height: 40
-                            radius: 10
-                            color: SystemState.card
-                            border.color: SystemState.separator
-                            border.width: 1
-
-                            IosSearchField {
-                                id: searchField
-                                anchors.fill: parent
-                                anchors.margins: 2
-                                placeholder: root.roleHint()
-                                onSubmitted: MapTiles.searchPlaces(text)
-                                onCleared: root.query = ""
-                                onTextChanged: root.query = text
-                            }
-                        }
-
-                        IosPressable {
-                            id: viaBtn
-                            width: 72
-                            height: 40
-                            onClicked: MapTiles.searchRole = "waypoint"
-                            Rectangle {
-                                anchors.fill: parent
-                                radius: 10
-                                color: MapTiles.searchRole === "waypoint" ? "#22FF9500" : SystemState.card
-                                border.color: MapTiles.searchRole === "waypoint" ? "#FF9500" : SystemState.separator
-                                border.width: 1
-                                Text {
-                                    anchors.centerIn: parent
-                                    text: "+途径"
-                                    color: SystemState.ink
-                                    font.pixelSize: 13
-                                }
-                            }
-                        }
-
-                        IosPressable {
-                            id: navBtn
-                            width: 96
-                            height: 40
-                            enabled: MapTiles.canNavigate && !NavSession.routing
-                            opacity: enabled ? 1 : 0.45
-                            onClicked: root.startNav()
-                            Rectangle {
-                                anchors.fill: parent
-                                radius: 10
-                                color: SystemState.tint
-                                Text {
-                                    anchors.centerIn: parent
-                                    text: NavSession.routing ? "规划中…" : "开始导航"
-                                    color: "#FFFFFF"
-                                    font.pixelSize: 14
-                                    font.bold: true
-                                }
-                            }
+                            anchors.centerIn: parent
+                            text: NavSession.routing ? "规划中" : "开始导航"
+                            color: "#FFFFFF"
+                            font.pixelSize: 15
+                            font.bold: true
                         }
                     }
                 }
             }
+        }
 
-            Rectangle {
-                width: Math.min(320, parent.width)
-                height: Math.min(180, resultCol.implicitHeight + 8)
-                radius: 12
-                color: SystemState.card
-                opacity: 0.92
-                border.color: SystemState.separator
-                border.width: 1 / Screen.devicePixelRatio
-                visible: MapTiles.searchResults.length > 0
-                clip: true
-
-                Flickable {
+        Row {
+            anchors.left: parent.left
+            anchors.top: topPill.bottom
+            anchors.leftMargin: 14
+            anchors.topMargin: 8
+            spacing: 6
+            visible: !NavSession.active
+            Repeater {
+                model: [
+                    { role: "origin", label: "出发" },
+                    { role: "destination", label: "目的" },
+                    { role: "waypoint", label: "途径" }
+                ]
+                delegate: IosPressable {
+                    required property var modelData
+                    width: 56
+                    height: 28
+                    onClicked: MapTiles.searchRole = modelData.role
+                    Rectangle {
+                        anchors.fill: parent
+                        radius: 8
+                        color: MapTiles.searchRole === modelData.role ? "#331A66FF" : root.hudBg
+                        border.color: MapTiles.searchRole === modelData.role ? root.accent : root.hudLine
+                        border.width: 1
+                        Text {
+                            anchors.centerIn: parent
+                            text: modelData.label
+                            color: "#E8EEF8"
+                            font.pixelSize: 13
+                        }
+                    }
+                }
+            }
+            IosPressable {
+                width: 56
+                height: 28
+                onClicked: MapTiles.setOriginCurrent()
+                Rectangle {
                     anchors.fill: parent
-                    anchors.margins: 4
-                    contentHeight: resultCol.height
-                    clip: true
-                    boundsBehavior: Flickable.StopAtBounds
-                    interactive: contentHeight > height
+                    radius: 8
+                    color: MapTiles.originIsCurrent ? "#331A66FF" : root.hudBg
+                    border.color: root.hudLine
+                    border.width: 1
+                    Text {
+                        anchors.centerIn: parent
+                        text: "定位"
+                        color: "#E8EEF8"
+                        font.pixelSize: 13
+                    }
+                }
+            }
+        }
 
-                    Column {
-                        id: resultCol
-                        width: parent.width
-                        spacing: 0
-                        Repeater {
-                            model: MapTiles.searchResults
-                            delegate: Column {
-                                required property var modelData
-                                required property int index
-                                width: resultCol.width
+        Rectangle {
+            anchors.left: parent.left
+            anchors.top: topPill.bottom
+            anchors.topMargin: 44
+            anchors.leftMargin: 14
+            width: Math.min(320, parent.width - 90)
+            height: Math.min(200, resultCol.implicitHeight + 12)
+            radius: 14
+            color: root.hudBg
+            border.color: root.hudLine
+            border.width: 1
+            visible: !NavSession.active && MapTiles.searchResults.length > 0
+            clip: true
 
-                                IosPressable {
-                                    width: parent.width
-                                    height: 40
-                                    onClicked: {
-                                        MapTiles.pickSearchResult(modelData.name, modelData.lat, modelData.lon)
-                                        searchField.text = ""
-                                        root.query = ""
-                                    }
-
-                                    Item {
-                                        anchors.fill: parent
-
-                                        Text {
-                                            anchors.left: parent.left
-                                            anchors.right: chevron.left
-                                            anchors.leftMargin: 12
-                                            anchors.rightMargin: 8
-                                            anchors.verticalCenter: parent.verticalCenter
-                                            elide: Text.ElideRight
-                                            text: modelData.label
-                                            color: SystemState.ink
-                                            font.pixelSize: 14
-                                        }
-
-                                        IosIcon {
-                                            id: chevron
-                                            anchors.right: parent.right
-                                            anchors.rightMargin: 10
-                                            anchors.verticalCenter: parent.verticalCenter
-                                            width: 14
-                                            height: 14
-                                            name: "chevron"
-                                            ink: SystemState.secondary
-                                        }
-                                    }
-                                }
-
-                                Rectangle {
-                                    width: parent.width - 12
-                                    height: 1
-                                    x: 12
-                                    color: SystemState.separator
-                                    visible: index < MapTiles.searchResults.length - 1
-                                }
+            Flickable {
+                anchors.fill: parent
+                anchors.margins: 6
+                contentHeight: resultCol.height
+                clip: true
+                Column {
+                    id: resultCol
+                    width: parent.width
+                    Repeater {
+                        model: MapTiles.searchResults
+                        delegate: IosPressable {
+                            required property var modelData
+                            width: resultCol.width
+                            height: 40
+                            onClicked: {
+                                MapTiles.pickSearchResult(modelData.name, modelData.lat, modelData.lon)
+                                searchField.text = ""
+                                root.query = ""
+                            }
+                            Text {
+                                anchors.left: parent.left
+                                anchors.right: parent.right
+                                anchors.verticalCenter: parent.verticalCenter
+                                anchors.margins: 10
+                                elide: Text.ElideRight
+                                text: modelData.label
+                                color: "#F2F6FC"
+                                font.pixelSize: 15
                             }
                         }
                     }
@@ -653,176 +641,141 @@ Item {
             }
         }
 
-        Column {
+        Rectangle {
+            id: bottomHud
             anchors.left: parent.left
             anchors.right: parent.right
-            anchors.top: parent.top
-            anchors.leftMargin: 16
-            anchors.rightMargin: 16
-            anchors.topMargin: 16
-            spacing: 8
+            anchors.bottom: parent.bottom
+            anchors.margins: 12
+            height: 68
+            radius: 16
+            color: root.hudBg
+            border.color: root.hudLine
+            border.width: 1
             visible: NavSession.active
 
             Row {
-                spacing: 10
+                anchors.fill: parent
+                anchors.margins: 12
+                spacing: 12
+
+                Column {
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: 120
+                    spacing: 2
+                    Text {
+                        text: root.remainLabel()
+                        color: "#FFFFFF"
+                        font.pixelSize: 17
+                        font.bold: true
+                    }
+                    Text {
+                        text: root.etaLabel()
+                        color: "#A8B4C4"
+                        font.pixelSize: 13
+                    }
+                }
+
                 Rectangle {
-                    width: Math.min(360, uiLayer.width - 140)
-                    height: 52
-                    radius: 12
-                    color: "#E6101216"
-                    border.color: "#40FFFFFF"
-                    border.width: 1
+                    width: 1
+                    height: parent.height - 8
+                    anchors.verticalCenter: parent.verticalCenter
+                    color: "#33FFFFFF"
+                }
 
-                    Row {
-                        anchors.fill: parent
-                        anchors.margins: 10
-                        spacing: 12
-
-                        Text {
-                            anchors.verticalCenter: parent.verticalCenter
-                            width: parent.width - etaCol.width - parent.spacing
-                            elide: Text.ElideRight
-                            text: NavSession.text
-                            color: "#FFFFFF"
-                            font.pixelSize: 15
-                            font.bold: true
-                        }
-
-                        Column {
-                            id: etaCol
-                            anchors.verticalCenter: parent.verticalCenter
-                            spacing: 2
-                            Text {
-                                anchors.right: parent.right
-                                text: root.distLabel(NavSession.remainDistanceM > 0 ? NavSession.remainDistanceM : NavSession.distanceM)
-                                color: "#30D158"
-                                font.pixelSize: 13
-                                font.bold: true
-                            }
-                            Text {
-                                anchors.right: parent.right
-                                text: NavSession.etaMin > 0 ? (NavSession.etaMin + " 分钟") : ""
-                                color: "#99FFFFFF"
-                                font.pixelSize: 11
-                            }
-                        }
+                Row {
+                    anchors.verticalCenter: parent.verticalCenter
+                    spacing: 10
+                    width: parent.width - 120 - 1 - centerBtn.width - endBtn.width - parent.spacing * 4
+                    Text {
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: root.turnGlyph()
+                        color: root.accent
+                        font.pixelSize: 28
+                        font.bold: true
+                    }
+                    Text {
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: parent.width - 40
+                        elide: Text.ElideRight
+                        text: NavSession.text
+                        color: "#FFFFFF"
+                        font.pixelSize: 16
+                        font.bold: true
                     }
                 }
 
                 IosPressable {
-                    width: 96
-                    height: 52
-                    onClicked: NavSession.stop()
+                    id: centerBtn
+                    width: 64
+                    height: 42
+                    anchors.verticalCenter: parent.verticalCenter
+                    onClicked: root.recenter()
                     Rectangle {
                         anchors.fill: parent
                         radius: 12
-                        color: SystemState.danger
+                        color: root.accent
                         Text {
                             anchors.centerIn: parent
-                            text: "结束导航"
+                            text: "居中"
                             color: "#FFFFFF"
                             font.pixelSize: 14
                             font.bold: true
                         }
                     }
                 }
-            }
 
-            Text {
-                visible: NavSession.status.length > 0
-                text: NavSession.status + " · " + MapTiles.tileSource
-                color: SystemState.secondary
-                font.pixelSize: 12
+                IosPressable {
+                    id: endBtn
+                    width: 96
+                    height: 42
+                    anchors.verticalCenter: parent.verticalCenter
+                    onClicked: NavSession.stop()
+                    Rectangle {
+                        anchors.fill: parent
+                        radius: 12
+                        color: "#3A4454"
+                        border.color: "#6A788C"
+                        border.width: 1
+                        Text {
+                            anchors.centerIn: parent
+                            text: "取消导航"
+                            color: "#FFFFFF"
+                            font.pixelSize: 14
+                        }
+                    }
+                }
             }
         }
 
         Column {
-            id: zoomStack
             anchors.right: parent.right
-            anchors.bottom: parent.bottom
-            anchors.rightMargin: 16
-            anchors.bottomMargin: 16
-            spacing: 10
-
-            IosPressable {
-                width: 44
-                height: 44
-                anchors.horizontalCenter: parent.horizontalCenter
-                onClicked: {
-                    root.dragDx = 0
-                    root.dragDy = 0
-                    root.followVehicle = true
-                    MapTiles.centerOnVehicle()
-                    root.winX1 = -1
-                    root.updateTileWindow()
-                }
-
-                Rectangle {
-                    anchors.fill: parent
-                    radius: 22
-                    color: SystemState.card
-                    opacity: 0.92
-                    border.color: SystemState.separator
-                    border.width: 1 / Screen.devicePixelRatio
-                    IosIcon {
-                        anchors.centerIn: parent
-                        width: 22
-                        height: 22
-                        name: "locate"
-                        ink: SystemState.tint
-                    }
-                }
-            }
-
-            Rectangle {
-                width: 44
-                height: 88
-                radius: 22
-                color: SystemState.card
-                opacity: 0.92
-                border.color: SystemState.separator
-                border.width: 1 / Screen.devicePixelRatio
-                clip: true
-
-                Column {
-                    anchors.fill: parent
-
-                    IosPressable {
-                        width: parent.width
-                        height: 43
-                        onClicked: {
-                            root.commitDrag()
-                            MapTiles.zoomIn()
-                        }
-                        IosIcon {
-                            anchors.centerIn: parent
-                            width: 20
-                            height: 20
-                            name: "plus"
-                            ink: SystemState.ink
-                        }
-                    }
-
+            anchors.verticalCenter: parent.verticalCenter
+            anchors.rightMargin: 12
+            spacing: 8
+            Repeater {
+                model: [
+                    { label: "+", fn: function() { root.commitDrag(); MapTiles.zoomIn() } },
+                    { label: "⊙", fn: function() { root.recenter() } },
+                    { label: "−", fn: function() { root.commitDrag(); MapTiles.zoomOut() } }
+                ]
+                delegate: IosPressable {
+                    required property var modelData
+                    width: 40
+                    height: 40
+                    onClicked: modelData.fn()
                     Rectangle {
-                        width: parent.width - 12
-                        height: 1
-                        x: 6
-                        color: SystemState.separator
-                    }
-
-                    IosPressable {
-                        width: parent.width
-                        height: 44
-                        onClicked: {
-                            root.commitDrag()
-                            MapTiles.zoomOut()
-                        }
-                        IosIcon {
+                        anchors.fill: parent
+                        radius: 20
+                        color: root.hudBg
+                        border.color: root.hudLine
+                        border.width: 1
+                        Text {
                             anchors.centerIn: parent
-                            width: 20
-                            height: 20
-                            name: "minus"
-                            ink: SystemState.ink
+                            text: modelData.label
+                            color: "#FFFFFF"
+                            font.pixelSize: 18
+                            font.bold: true
                         }
                     }
                 }

@@ -6,7 +6,7 @@ ROOT=${IVI_WSL_ROOT:-$HOME/mp157-dev}
 PROJ=${IVI_PROJ:-/mnt/d/Github/MP157-IVI}
 QT_VER=${IVI_QT_VER:-6.8.3}
 JOBS=${IVI_JOBS:-$(nproc 2>/dev/null || echo 4)}
-BOOTLIN_URL=${BOOTLIN_URL:-https://toolchains.bootlin.com/downloads/releases/toolchains/armv7-eabihf/tarballs/armv7-eabihf--glibc--stable-2024.05-1.tar.xz}
+BOOTLIN_URL=${BOOTLIN_URL:-https://developer.arm.com/-/media/Files/downloads/gnu-a/9.2-2019.12/binrel/gcc-arm-9.2-2019.12-x86_64-arm-none-linux-gnueabihf.tar.xz}
 CMAKE_URL=${CMAKE_URL:-https://github.com/Kitware/CMake/releases/download/v3.30.5/cmake-3.30.5-linux-x86_64.tar.gz}
 NINJA_URL=${NINJA_URL:-https://github.com/ninja-build/ninja/releases/download/v1.12.1/ninja-linux.zip}
 QT_SRC_URL=${QT_SRC_URL:-https://download.qt.io/official_releases/qt/6.8/${QT_VER}/single/qt-everywhere-src-${QT_VER}.tar.xz}
@@ -17,7 +17,7 @@ SDK=$ROOT/sdk
 QT_HOST=$ROOT/qt-host/${QT_VER}/gcc_64
 QT_ARM=$ROOT/qt-arm/${QT_VER}
 ARM_BUILD=$ROOT/build/qt-arm
-TC_DIR=$SDK/bootlin
+TC_DIR=$SDK/gcc92
 
 mkdir -p "$TOOLS" "$DL" "$SDK" "$ROOT/build" "$ROOT/bin"
 export PATH="$HOME/.local/bin:$TOOLS/cmake/bin:$TOOLS:$PATH"
@@ -80,14 +80,15 @@ install_qt_host() {
 
 install_bootlin() {
   if [ -d "$TC_DIR" ] && ls "$TC_DIR"/*/bin/*gcc >/dev/null 2>&1; then
-    log "Bootlin toolchain present"
+    log "GCC 9.2 glibc 2.30 toolchain present"
   else
-    fetch "$BOOTLIN_URL" "$DL/bootlin-armv7.tar.xz"
+    fetch "$BOOTLIN_URL" "$DL/gcc-arm-9.2-gnueabihf.tar.xz"
     mkdir -p "$TC_DIR"
-    tar -xJf "$DL/bootlin-armv7.tar.xz" -C "$TC_DIR" --strip-components=0
+    tar -xJf "$DL/gcc-arm-9.2-gnueabihf.tar.xz" -C "$TC_DIR" --strip-components=0
   fi
-  TC_PREFIX=$(echo "$TC_DIR"/*/bin/*-gcc | head -1)
-  TC_PREFIX=${TC_PREFIX%-gcc}
+  TC_GCC=$(ls -1 "$TC_DIR"/*/bin/*-linux-*-gcc 2>/dev/null | head -1)
+  [ -n "$TC_GCC" ] || TC_GCC=$(ls -1 "$TC_DIR"/*/bin/*-gcc | head -1)
+  TC_PREFIX=${TC_GCC%-gcc}
   CROSS_GCC=${TC_PREFIX}-gcc
   SYSROOT=$("$CROSS_GCC" -print-sysroot)
   [ -n "$SYSROOT" ] && [ -d "$SYSROOT" ] || SYSROOT=$(dirname "$(dirname "$TC_PREFIX")")/armv7-eabihf/sysroot
@@ -102,6 +103,119 @@ install_bootlin() {
   "$CROSS_GCC" --version | head -1
 }
 
+install_gl_headers() {
+  SYSROOT=$(cat "$SDK/sysroot.txt")
+  INC=$SYSROOT/usr/include
+  mkdir -p "$INC/EGL" "$INC/GLES2" "$INC/KHR"
+  fetch "https://raw.githubusercontent.com/KhronosGroup/EGL-Registry/main/api/KHR/khrplatform.h" "$INC/KHR/khrplatform.h"
+  fetch "https://raw.githubusercontent.com/KhronosGroup/EGL-Registry/main/api/EGL/egl.h" "$INC/EGL/egl.h"
+  fetch "https://raw.githubusercontent.com/KhronosGroup/EGL-Registry/main/api/EGL/eglext.h" "$INC/EGL/eglext.h"
+  fetch "https://raw.githubusercontent.com/KhronosGroup/OpenGL-Registry/main/api/GLES2/gl2.h" "$INC/GLES2/gl2.h"
+  fetch "https://raw.githubusercontent.com/KhronosGroup/OpenGL-Registry/main/api/GLES2/gl2ext.h" "$INC/GLES2/gl2ext.h"
+  fetch "https://raw.githubusercontent.com/KhronosGroup/OpenGL-Registry/main/api/GLES2/gl2platform.h" "$INC/GLES2/gl2platform.h"
+  cp -a "$PROJ/board/mp157/egl/EGL/eglplatform.h" "$INC/EGL/eglplatform.h"
+  cp -a "$PROJ/board/mp157/egl/EGL/eglvivante.h" "$INC/EGL/eglvivante.h"
+  log "EGL headers in $INC"
+}
+
+install_board_libs() {
+  SYSROOT=$(cat "$SDK/sysroot.txt")
+  SRC=${IVI_BOARD_LIBS:-$ROOT/board-libs}
+  if ! ls "$SRC"/libEGL.so* >/dev/null 2>&1; then
+    log "missing board libs in $SRC"
+    return 1
+  fi
+  mkdir -p "$SYSROOT/usr/lib" "$SYSROOT/lib"
+  cp -a "$SRC"/. "$SYSROOT/usr/lib/"
+  for so in "$SYSROOT/usr/lib"/*.so.*; do
+    [ -e "$so" ] || continue
+    base=$(basename "$so")
+    dev=$(printf '%s' "$base" | sed 's/\.so\..*/.so/')
+    if [ ! -e "$SYSROOT/usr/lib/$dev" ]; then
+      ln -s "$base" "$SYSROOT/usr/lib/$dev"
+    fi
+  done
+  cp -a "$SYSROOT/usr/lib/." "$SYSROOT/lib/"
+  # board-lib copy breaks relative soname links and libc/libm ld scripts
+  for pair in "libpthread.so.0:libpthread.so" "librt.so.1:librt.so" "libdl.so.2:libdl.so" "libresolv.so.2:libresolv.so" "libutil.so.1:libutil.so"; do
+    tgt=${pair%%:*}
+    link=${pair##*:}
+    if [ -e "$SYSROOT/lib/$tgt" ]; then
+      ln -sfn "$tgt" "$SYSROOT/lib/$link"
+    fi
+  done
+  rm -f "$SYSROOT/usr/lib/libc.so" "$SYSROOT/lib/libc.so" "$SYSROOT/usr/lib/libm.so"
+  cat >"$SYSROOT/usr/lib/libc.so" <<'EOS'
+/* GNU ld script */
+OUTPUT_FORMAT(elf32-littlearm)
+GROUP ( /lib/libc.so.6 /usr/lib/libc_nonshared.a  AS_NEEDED ( /lib/ld-linux-armhf.so.3 ) )
+EOS
+  cat >"$SYSROOT/usr/lib/libm.so" <<'EOS'
+/* GNU ld script */
+OUTPUT_FORMAT(elf32-littlearm)
+GROUP ( /lib/libm.so.6 )
+EOS
+  cp -a "$SYSROOT/usr/lib/libc.so" "$SYSROOT/lib/libc.so"
+  if [ -e "$SYSROOT/lib/libm-2.30.so" ]; then
+    ln -sfn libm-2.30.so "$SYSROOT/lib/libm.so.6"
+    ln -sfn libm.so.6 "$SYSROOT/lib/libm.so"
+  fi
+  log "board libs from $SRC"
+}
+
+install_dep_headers() {
+  SYSROOT=$(cat "$SDK/sysroot.txt")
+  INC=$SYSROOT/usr/include
+  fetch "https://www.openssl.org/source/openssl-1.1.1g.tar.gz" "$DL/openssl-1.1.1g.tar.gz"
+  fetch "https://github.com/alsa-project/alsa-lib/archive/refs/tags/v1.2.2.tar.gz" "$DL/alsa-lib-1.2.2.tar.gz"
+  fetch "https://dbus.freedesktop.org/releases/dbus/dbus-1.12.20.tar.gz" "$DL/dbus-1.12.20.tar.gz"
+  mkdir -p "$ROOT/src" "$INC/openssl" "$INC/alsa" "$INC/dbus"
+  tar -xzf "$DL/openssl-1.1.1g.tar.gz" -C "$ROOT/src"
+  tar -xzf "$DL/alsa-lib-1.2.2.tar.gz" -C "$ROOT/src"
+  tar -xzf "$DL/dbus-1.12.20.tar.gz" -C "$ROOT/src"
+  cp -a "$ROOT/src/openssl-1.1.1g/include/openssl/." "$INC/openssl/"
+  cp -a "$PROJ/board/mp157/deps/openssl/opensslconf.h" "$INC/openssl/opensslconf.h"
+  cp -a "$ROOT/src/alsa-lib-1.2.2/include/." "$INC/alsa/"
+  find "$ROOT/src/dbus-1.12.20/dbus" -maxdepth 1 -name '*.h' -exec cp -a {} "$INC/dbus/" \;
+  cp -a "$PROJ/board/mp157/deps/dbus/dbus-arch-deps.h" "$INC/dbus/dbus-arch-deps.h"
+  if [ ! -f "$INC/alsa/asoundlib.h" ]; then
+    cat "$ROOT/src/alsa-lib-1.2.2/include/asoundlib-head.h" >"$INC/alsa/asoundlib.h"
+    cat >>"$INC/alsa/asoundlib.h" <<'EOF'
+#include <endian.h>
+#ifndef __GNUC__
+#define __inline__ inline
+#endif
+#include <alsa/asoundef.h>
+#include <alsa/version.h>
+#include <alsa/global.h>
+#include <alsa/input.h>
+#include <alsa/output.h>
+#include <alsa/error.h>
+#include <alsa/conf.h>
+#include <alsa/pcm.h>
+#include <alsa/timer.h>
+#include <alsa/hwdep.h>
+#include <alsa/control.h>
+#include <alsa/mixer.h>
+EOF
+    cat "$ROOT/src/alsa-lib-1.2.2/include/asoundlib-tail.h" >>"$INC/alsa/asoundlib.h"
+  fi
+  cat >"$INC/alsa/version.h" <<'EOF'
+#ifndef __ALSA_VERSION_H
+#define __ALSA_VERSION_H
+#define SND_LIB_MAJOR 1
+#define SND_LIB_MINOR 2
+#define SND_LIB_SUBMINOR 2
+#define SND_LIB_EXTRAVER 1000000
+#define SND_LIB_VERSION "1.2.2"
+#define SND_LIB_VERSION_MAJOR 1
+#define SND_LIB_VERSION_MINOR 2
+#define SND_LIB_VERSION_SUBMINOR 2
+#endif
+EOF
+  log "OpenSSL 1.1.1g / ALSA 1.2.2 / DBus headers in $INC"
+}
+
 write_toolchain_file() {
   PREFIX=$(cat "$SDK/cross-prefix.txt")
   SYSROOT=$(cat "$SDK/sysroot.txt")
@@ -111,7 +225,7 @@ set(CMAKE_SYSTEM_PROCESSOR arm)
 set(CMAKE_SYSROOT "${SYSROOT}")
 set(CMAKE_C_COMPILER "${PREFIX}-gcc")
 set(CMAKE_CXX_COMPILER "${PREFIX}-g++")
-set(CMAKE_FIND_ROOT_PATH "${SYSROOT}")
+set(CMAKE_FIND_ROOT_PATH "${SYSROOT};$ROOT/qt-arm/${QT_VER}")
 set(CMAKE_FIND_ROOT_PATH_MODE_PROGRAM NEVER)
 set(CMAKE_FIND_ROOT_PATH_MODE_LIBRARY ONLY)
 set(CMAKE_FIND_ROOT_PATH_MODE_INCLUDE ONLY)
@@ -140,17 +254,21 @@ build_qt_arm() {
   install_host_tools
   install_bootlin
   write_toolchain_file
+  install_gl_headers
+  install_dep_headers
+  install_board_libs
   SRC=$(fetch_qt_src)
   mkdir -p "$ARM_BUILD"
   cd "$ARM_BUILD"
   if [ ! -f CMakeCache.txt ]; then
-    log "configure ARM Qt (eglfs/linuxfb)"
+    log "configure ARM Qt (eglfs_viv)"
     "$SRC/configure" \
       -prefix "$QT_ARM" \
       -release \
       -nomake examples \
       -nomake tests \
       -qt-host-path "$QT_HOST" \
+      -opengl es2 \
       -skip qtwebengine -skip qtwebview -skip qt3d -skip qtquick3d \
       -skip qtmultimedia -skip qtlocation -skip qtpositioning \
       -skip qtsensors -skip qtconnectivity -skip qtserialbus \
@@ -161,8 +279,14 @@ build_qt_arm() {
       -skip qtspeech -skip qtnetworkauth -skip qt5compat \
       -- \
       -DCMAKE_TOOLCHAIN_FILE="$SDK/toolchain-armv7.cmake" \
+      -DQT_FEATURE_opengles2=ON \
+      -DQT_FEATURE_egl=ON \
       -DQT_FEATURE_eglfs=ON \
-      -DQT_FEATURE_linuxfb=ON \
+      -DQT_FEATURE_eglfs_viv=ON \
+      -DQT_FEATURE_kms=OFF \
+      -DQT_FEATURE_gbm=OFF \
+      -DQT_FEATURE_eglfs_gbm=OFF \
+      -DQT_FEATURE_linuxfb=OFF \
       -DQT_FEATURE_xcb=OFF \
       -DQT_FEATURE_wayland=OFF
   fi
@@ -224,7 +348,7 @@ install_st_sdk_if_present() {
 case "${1:-all}" in
   tools) install_host_tools ;;
   host-qt) install_host_tools; install_qt_host ;;
-  bootlin) install_host_tools; install_bootlin; write_toolchain_file; write_env ;;
+  bootlin) install_host_tools; install_bootlin; write_toolchain_file; install_gl_headers; install_dep_headers; install_board_libs; write_env ;;
   qt-arm) install_qt_host; build_qt_arm; write_env ;;
   ivi) write_env; build_ivi ;;
   st) install_st_sdk_if_present ;;

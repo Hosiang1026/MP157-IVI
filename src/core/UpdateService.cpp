@@ -44,11 +44,13 @@ bool removePath(const QString &path)
 QString findVersionFile()
 {
     const QString appDir = QCoreApplication::applicationDirPath();
-    const QStringList candidates = {
+    const QString iviRoot = qEnvironmentVariable("IVI_ROOT").trimmed();
+    QStringList candidates = {
         QDir(appDir).filePath(QStringLiteral("version.json")),
         QDir(appDir).filePath(QStringLiteral("../share/mp157-ivi/version.json")),
-        QStringLiteral("/opt/ivi/version.json"),
     };
+    if (!iviRoot.isEmpty())
+        candidates.append(QDir(iviRoot).filePath(QStringLiteral("version.json")));
     for (const QString &path : candidates) {
         if (QFile::exists(path))
             return QDir(path).absolutePath();
@@ -231,11 +233,13 @@ void UpdateService::abortReply()
 QString UpdateService::installRoot() const
 {
     const QString appDir = QCoreApplication::applicationDirPath();
-    const QStringList candidates = {
+    const QString iviRoot = qEnvironmentVariable("IVI_ROOT").trimmed();
+    QStringList candidates = {
         appDir,
         QDir(appDir).filePath(QStringLiteral("../share/mp157-ivi")),
-        QStringLiteral("/opt/ivi"),
     };
+    if (!iviRoot.isEmpty())
+        candidates.prepend(iviRoot);
     for (const QString &candidate : candidates) {
         const QString root = QDir(candidate).absolutePath();
         if (QDir(root + QStringLiteral("/apps")).exists())
@@ -404,7 +408,11 @@ bool UpdateService::launchApplyAndQuit(const QString &staging)
         body += QStringLiteral("  cp -a \"$STAGING/%1\" \"$DST\"\n").arg(name);
         body += QStringLiteral("fi\n");
     }
-    body += QStringLiteral("if command -v systemctl >/dev/null 2>&1 && systemctl is-enabled ivi-shell >/dev/null 2>&1; then\n");
+    body += QStringLiteral("if [ -x \"$ROOT/apply-update-restart.sh\" ]; then\n");
+    body += QStringLiteral("  \"$ROOT/apply-update-restart.sh\" \"$ROOT\" \"$BIN\"\n");
+    body += QStringLiteral("elif [ -x \"$BIN/apply-update-restart.sh\" ]; then\n");
+    body += QStringLiteral("  \"$BIN/apply-update-restart.sh\" \"$ROOT\" \"$BIN\"\n");
+    body += QStringLiteral("elif command -v systemctl >/dev/null 2>&1 && systemctl is-enabled ivi-shell >/dev/null 2>&1; then\n");
     body += QStringLiteral("  systemctl restart ivi-shell || true\n");
     body += QStringLiteral("elif [ -x \"$ROOT/run-ivi-shell.sh\" ]; then\n");
     body += QStringLiteral("  \"$ROOT/run-ivi-shell.sh\" &\n");

@@ -1,0 +1,13 @@
+[Unit]
+Description=IVI USB-C OTG host + VBUS
+DefaultDependencies=no
+After=local-fs.target sysinit.target
+Before=ivi-shell.service
+
+[Service]
+Type=oneshot
+ExecStart=/opt/ivi/ivi-usb-host.sh
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

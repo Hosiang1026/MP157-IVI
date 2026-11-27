@@ -16,6 +16,30 @@ Item {
     CameraVideoItem {
         anchors.fill: parent
         session: CameraService
+        visible: CameraService.hasFrame
+    }
+
+    Rectangle {
+        anchors.fill: parent
+        visible: !CameraService.hasFrame
+        color: "#1A1A1E"
+        Column {
+            anchors.centerIn: parent
+            spacing: 10
+            Text {
+                anchors.horizontalCenter: parent.horizontalCenter
+                text: CameraService.demoMode ? "演示画面准备中" : (CameraService.status || "等待画面")
+                color: "#FFFFFF"
+                font.pixelSize: 20
+                font.weight: Font.DemiBold
+            }
+            Text {
+                anchors.horizontalCenter: parent.horizontalCenter
+                text: CameraService.devices.length === 0 ? "未发现摄像头" : CameraService.deviceName
+                color: "#AEAEB2"
+                font.pixelSize: 14
+            }
+        }
     }
 
     Rectangle {

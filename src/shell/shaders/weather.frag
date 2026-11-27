@@ -33,7 +33,7 @@ float noise(vec2 p) {
 float fbm(vec2 p) {
     float v = 0.0;
     float a = 0.5;
-    for (int i = 0; i < 4; ++i) {
+    for (int i = 0; i < 3; ++i) {
         v += a * noise(p);
         p *= 2.02;
         a *= 0.5;
@@ -280,23 +280,17 @@ float rootLightning(vec2 uv, float seed, float width) {
         return 0.0;
     vec2 top = boltTop(seed);
     vec2 bot = boltBottom(seed);
-    float m = jagPath(uv, top, bot, seed, width, 12);
-    for (int b = 0; b < 8; ++b) {
+    float m = jagPath(uv, top, bot, seed, width, 8);
+    for (int b = 0; b < 4; ++b) {
         float fb = float(b);
-        if (hash(vec2(seed, fb + 20.0)) < 0.28)
+        if (hash(vec2(seed, fb + 20.0)) < 0.35)
             continue;
         float y0 = mix(0.1, 0.58, hash(vec2(seed, fb + 30.0)));
         float side = hash(vec2(seed, fb + 40.0)) > 0.5 ? 1.0 : -1.0;
         vec2 p0 = vec2(trunkX(y0, seed), y0);
         vec2 p1 = vec2(p0.x + side * mix(0.06, 0.24, hash(vec2(seed, fb + 50.0))),
                        y0 + mix(0.1, 0.32, hash(vec2(seed, fb + 60.0))));
-        m = max(m, jagPath(uv, p0, p1, seed + fb * 1.7, width * 0.72, 6));
-        if (hash(vec2(seed, fb + 70.0)) > 0.42) {
-            vec2 p2 = mix(p0, p1, 0.5 + (hash(vec2(seed, fb + 80.0)) - 0.5) * 0.2);
-            vec2 p3 = vec2(p2.x + side * mix(0.04, 0.14, hash(vec2(seed, fb + 90.0))),
-                           p2.y + mix(0.06, 0.16, hash(vec2(seed, fb + 100.0))));
-            m = max(m, jagPath(uv, p2, p3, seed + fb * 2.3, width * 0.48, 4));
-        }
+        m = max(m, jagPath(uv, p0, p1, seed + fb * 1.7, width * 0.72, 5));
     }
     return m;
 }
@@ -561,9 +555,10 @@ vec3 paintSky(vec3 rgb, vec2 uv, float t, float code) {
 void main() {
     vec2 uv = qt_TexCoord0;
     vec3 base = texture(wallpaper, uv).rgb;
-    vec3 fromSky = paintSky(base, uv, time, wx2);
     vec3 toSky = paintSky(base, uv, time, wx);
-    vec3 rgb = mix(fromSky, toSky, clamp(fade, 0.0, 1.0));
+    vec3 rgb = toSky;
+    if (fade < 0.995)
+        rgb = mix(paintSky(base, uv, time, wx2), toSky, clamp(fade, 0.0, 1.0));
     rgb += vec3(qt_Matrix[0][0] + day + wx2) * 0.0;
     fragColor = vec4(clamp(rgb, 0.0, 1.0), 1.0) * qt_Opacity;
 }

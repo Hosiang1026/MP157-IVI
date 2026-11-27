@@ -182,6 +182,8 @@ Item {
                             width: parent.width
                             height: parent.height - 46
                             clip: true
+                            cacheBuffer: 0
+                            reuseItems: true
                             model: RadioSession.stations
                             spacing: 0
                             delegate: IosPressable {

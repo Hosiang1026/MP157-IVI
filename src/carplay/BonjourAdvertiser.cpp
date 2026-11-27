@@ -167,20 +167,46 @@ void BonjourAdvertiser::probeLanNeighbors()
     if (!m_running || m_deviceId.isEmpty() || m_ipv4.isNull() || m_lanProbeBusy)
         return;
 
+    const quint32 mine = m_ipv4.toIPv4Address();
+    const quint32 base = mine & 0xffffff00u;
+    QList<QHostAddress> hosts;
+    auto addHost = [&](const QHostAddress &a) {
+        const quint32 v = a.toIPv4Address();
+        if ((v & 0xffffff00u) == base && v != mine && !hosts.contains(a))
+            hosts.append(a);
+    };
+
+    const QRegularExpression ipRe(QStringLiteral("(\\d+\\.\\d+\\.\\d+\\.\\d+)"));
+    auto collectIps = [&](const QByteArray &out) {
+        for (const QRegularExpressionMatch &m : ipRe.globalMatch(QString::fromLocal8Bit(out)))
+            addHost(QHostAddress(m.captured(1)));
+    };
+
     QProcess arp;
     arp.start(QStringLiteral("arp"), {QStringLiteral("-a")});
     if (!arp.waitForFinished(2000))
         arp.kill();
-    const QString arpOut = QString::fromLocal8Bit(arp.readAllStandardOutput());
-    const quint32 mine = m_ipv4.toIPv4Address();
-    const quint32 base = mine & 0xffffff00u;
-    QList<QHostAddress> hosts;
-    const QRegularExpression ipRe(QStringLiteral("(\\d+\\.\\d+\\.\\d+\\.\\d+)"));
-    for (const QRegularExpressionMatch &m : ipRe.globalMatch(arpOut)) {
-        const QHostAddress a(m.captured(1));
-        const quint32 v = a.toIPv4Address();
-        if ((v & 0xffffff00u) == base && v != mine && !hosts.contains(a))
-            hosts.append(a);
+    collectIps(arp.readAllStandardOutput());
+
+    QProcess neigh;
+    neigh.start(QStringLiteral("ip"), {QStringLiteral("neigh"), QStringLiteral("show")});
+    if (!neigh.waitForFinished(1500))
+        neigh.kill();
+    collectIps(neigh.readAllStandardOutput());
+
+    // ARP/neigh 空时并行扫同网段，找出刚入网手机
+    if (hosts.size() < 2) {
+        const QString prefix = QHostAddress(base | 1u).toString().section(QLatin1Char('.'), 0, 2);
+        QProcess sweep;
+        sweep.start(QStringLiteral("sh"),
+                    {QStringLiteral("-c"),
+                     QStringLiteral("i=1; while [ $i -le 254 ]; do "
+                                    "(ping -c1 -W1 %1.$i >/dev/null 2>&1 && echo %1.$i) & "
+                                    "i=$((i+1)); done; wait")
+                         .arg(prefix)});
+        if (!sweep.waitForFinished(12000))
+            sweep.kill();
+        collectIps(sweep.readAllStandardOutput());
     }
     if (hosts.isEmpty())
         return;

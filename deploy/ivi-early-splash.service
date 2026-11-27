@@ -1,0 +1,15 @@
+[Unit]
+Description=MP157 early SKODA splash on fb0
+DefaultDependencies=no
+Conflicts=psplash-start.service
+ConditionPathExists=/dev/fb0
+After=-.mount
+Before=psplash-start.service systemd-vconsole-setup.service ivi-shell.service sysinit.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/opt/ivi/ivi-early-splash.sh
+
+[Install]
+WantedBy=sysinit.target

@@ -11,6 +11,7 @@
 #include <alsa/asoundlib.h>
 #endif
 
+#include <QByteArray>
 #include <QVector>
 #include <cstring>
 
@@ -119,7 +120,9 @@ bool AirPlayPcmPlayer::start(int sampleRate, int channels)
     if (channels <= 0)
         channels = 2;
     m->channels = channels;
-    if (snd_pcm_open(&m->pcm, "default", SND_PCM_STREAM_PLAYBACK, 0) < 0) {
+    const QByteArray alsaDev = qgetenv("IVI_ALSA_DEVICE");
+    const char *devName = alsaDev.isEmpty() ? "default" : alsaDev.constData();
+    if (snd_pcm_open(&m->pcm, devName, SND_PCM_STREAM_PLAYBACK, 0) < 0) {
         m->pcm = nullptr;
         return false;
     }

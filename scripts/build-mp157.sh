@@ -22,11 +22,14 @@ fi
 
 TOOLCHAIN=${CMAKE_TOOLCHAIN_FILE:-$ROOT/cmake/stm32mp157-toolchain.cmake}
 
+GEN=${IVI_CMAKE_GENERATOR:-Ninja}
 cmake -S "$ROOT" -B "$BUILD" \
+  -G "$GEN" \
   --toolchain "$TOOLCHAIN" \
   -DCMAKE_BUILD_TYPE="${IVI_BUILD_TYPE:-Release}" \
   -DCMAKE_INSTALL_PREFIX="${IVI_INSTALL_PREFIX:-/opt/ivi}" \
   -DCMAKE_PREFIX_PATH="$IVI_QT6_DIR" \
+  -DQT_HOST_PATH="${QT_HOST_PATH:-}" \
   -DIVI_BUILD_BOARD_PROBE=ON
 
 cmake --build "$BUILD" --target ivi-shell board-probe -j"$JOBS"

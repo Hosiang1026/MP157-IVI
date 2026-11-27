@@ -9,11 +9,39 @@ Item {
     property bool drawerOpen: false
     readonly property int barH: 40
     readonly property int trayH: 72
-    readonly property int fontMain: 17
+    readonly property int iconMd: 26
+    readonly property int iconSm: 20
+    readonly property int fontMain: 16
     height: barH
+    property bool sysPaintPending: false
     signal openApp(string entry)
     signal dismissApp(string id)
-    readonly property bool wifiUp: SystemState.wifi && SystemState.wifiName.length > 0
+
+    function scheduleSysPaint() {
+        if (sysPaintPending)
+            return
+        sysPaintPending = true
+        sysPaintTimer.restart()
+    }
+
+    Timer {
+        id: sysPaintTimer
+        interval: 48
+        repeat: false
+        onTriggered: {
+            root.sysPaintPending = false
+            wifi.requestPaint()
+            bt.requestPaint()
+            muteIcon.requestPaint()
+            if (cpIcon.visible)
+                cpIcon.requestPaint()
+            if (aaIcon.visible)
+                aaIcon.requestPaint()
+            if (airLink.visible)
+                airLink.requestPaint()
+        }
+    }
+    readonly property bool wifiUp: SystemState.wifiRadio && SystemState.wifiName.length > 0
     readonly property bool lightInk: darkContent ? SystemState.dark : WallpaperStore.darkBackdrop
     readonly property color ink: darkContent
                                  ? SystemState.ink
@@ -27,10 +55,15 @@ Item {
     readonly property bool notifyLive: NotificationSession.statusBarEnabled && NotificationSession.active
     readonly property bool vehicleAlert: VehicleState.alertCount > 0
     readonly property bool muted: SystemState.volume <= 0.001
+    readonly property bool powerPlugged: SystemState.powerPlugged
     readonly property int batteryPct: {
+        if (SystemState.battery >= 0)
+            return SystemState.battery
+        if (SystemState.powerPlugged)
+            return 100
         const v = VehicleState.batteryVoltage
-        const lo = 11.8
-        const hi = 12.6
+        const lo = 11.5
+        const hi = 14.5
         return Math.round(Math.max(0, Math.min(100, (v - lo) / (hi - lo) * 100)))
     }
     readonly property bool linkCarPlay: CarPlaySession.running
@@ -161,10 +194,12 @@ Item {
         anchors.left: parent.left
         anchors.leftMargin: 22
         anchors.verticalCenter: parent.verticalCenter
-        spacing: 12
+        height: root.barH
+        spacing: 10
 
         Text {
             id: clock
+            anchors.verticalCenter: parent.verticalCenter
             text: SystemState.time
             color: root.ink
             font.pixelSize: root.fontMain
@@ -175,6 +210,7 @@ Item {
 
         Text {
             id: city
+            anchors.verticalCenter: parent.verticalCenter
             visible: Weather.place.length > 0
             text: Weather.place
             color: root.ink
@@ -188,12 +224,30 @@ Item {
             }
         }
 
+        Text {
+            id: temp
+            anchors.verticalCenter: parent.verticalCenter
+            visible: Weather.condition.length > 0 || Weather.kind.length > 0
+            text: Weather.temperature + "°"
+            color: root.ink
+            font.pixelSize: root.fontMain
+            font.weight: Font.DemiBold
+            style: root.raisedInk ? Text.Raised : Text.Normal
+            styleColor: "#4D000000"
+            MouseArea {
+                anchors.fill: parent
+                onClicked: root.openById("weather")
+            }
+        }
+
         Canvas {
             id: wxIcon
-            width: 22
-            height: 22
+            width: root.iconMd
+            height: root.iconMd
             visible: Weather.condition.length > 0 || Weather.kind.length > 0
             anchors.verticalCenter: parent.verticalCenter
+            onWidthChanged: requestPaint()
+            onHeightChanged: requestPaint()
             onPaint: {
                 const ctx = getContext("2d")
                 ctx.reset()
@@ -213,7 +267,7 @@ Item {
                     ctx.fillStyle = day ? "#FFD60A" : root.ink
                     ctx.strokeStyle = day ? "#FFD60A" : root.ink
                     ctx.beginPath()
-                    ctx.arc(cx, cy, s * 0.22, 0, Math.PI * 2)
+                    ctx.arc(cx, cy, s * 0.30, 0, Math.PI * 2)
                     ctx.fill()
                     if (day) {
                         ctx.lineWidth = s * 0.08
@@ -221,14 +275,14 @@ Item {
                         for (let i = 0; i < 8; ++i) {
                             const a = -Math.PI / 2 + i * Math.PI / 4
                             ctx.beginPath()
-                            ctx.moveTo(cx + Math.cos(a) * s * 0.32, cy + Math.sin(a) * s * 0.32)
-                            ctx.lineTo(cx + Math.cos(a) * s * 0.44, cy + Math.sin(a) * s * 0.44)
+                            ctx.moveTo(cx + Math.cos(a) * s * 0.38, cy + Math.sin(a) * s * 0.38)
+                            ctx.lineTo(cx + Math.cos(a) * s * 0.46, cy + Math.sin(a) * s * 0.46)
                             ctx.stroke()
                         }
                     } else {
                         ctx.globalCompositeOperation = "destination-out"
                         ctx.beginPath()
-                        ctx.arc(cx + s * 0.12, cy - s * 0.06, s * 0.2, 0, Math.PI * 2)
+                        ctx.arc(cx + s * 0.16, cy - s * 0.07, s * 0.26, 0, Math.PI * 2)
                         ctx.fill()
                         ctx.globalCompositeOperation = "source-over"
                     }
@@ -236,16 +290,16 @@ Item {
                     if (day && (k === "cloudy" || k === "wind")) {
                         ctx.fillStyle = "#FFD60A"
                         ctx.beginPath()
-                        ctx.arc(cx + s * 0.18, cy - s * 0.16, s * 0.14, 0, Math.PI * 2)
+                        ctx.arc(cx + s * 0.18, cy - s * 0.16, s * 0.16, 0, Math.PI * 2)
                         ctx.fill()
                     }
                     ctx.fillStyle = root.ink
                     ctx.globalAlpha = root.raisedInk ? 0.92 : 0.88
                     ctx.beginPath()
-                    ctx.arc(cx - s * 0.12, cy + s * 0.02, s * 0.16, 0, Math.PI * 2)
-                    ctx.arc(cx + s * 0.02, cy - s * 0.04, s * 0.18, 0, Math.PI * 2)
-                    ctx.arc(cx + s * 0.16, cy + s * 0.02, s * 0.14, 0, Math.PI * 2)
-                    ctx.rect(cx - s * 0.28, cy + s * 0.02, s * 0.56, s * 0.16)
+                    ctx.arc(cx - s * 0.13, cy + s * 0.03, s * 0.18, 0, Math.PI * 2)
+                    ctx.arc(cx + s * 0.02, cy - s * 0.04, s * 0.21, 0, Math.PI * 2)
+                    ctx.arc(cx + s * 0.17, cy + s * 0.03, s * 0.16, 0, Math.PI * 2)
+                    ctx.rect(cx - s * 0.31, cy + s * 0.03, s * 0.62, s * 0.18)
                     ctx.fill()
                     ctx.globalAlpha = 1
                     if (rain) {
@@ -253,17 +307,17 @@ Item {
                         ctx.lineWidth = s * 0.07
                         ctx.lineCap = "round"
                         for (let i = 0; i < 3; ++i) {
-                            const x = cx - s * 0.12 + i * s * 0.12
+                            const x = cx - s * 0.13 + i * s * 0.13
                             ctx.beginPath()
-                            ctx.moveTo(x, cy + s * 0.22)
-                            ctx.lineTo(x - s * 0.04, cy + s * 0.38)
+                            ctx.moveTo(x, cy + s * 0.26)
+                            ctx.lineTo(x - s * 0.04, cy + s * 0.42)
                             ctx.stroke()
                         }
                     } else if (snow) {
                         ctx.fillStyle = root.ink
                         for (let i = 0; i < 3; ++i) {
                             ctx.beginPath()
-                            ctx.arc(cx - s * 0.1 + i * s * 0.12, cy + s * 0.3, s * 0.045, 0, Math.PI * 2)
+                            ctx.arc(cx - s * 0.11 + i * s * 0.13, cy + s * 0.32, s * 0.05, 0, Math.PI * 2)
                             ctx.fill()
                         }
                     }
@@ -288,22 +342,8 @@ Item {
         }
 
         Text {
-            id: temp
-            visible: Weather.condition.length > 0 || Weather.kind.length > 0
-            text: Weather.temperature + "°"
-            color: root.ink
-            font.pixelSize: root.fontMain
-            font.weight: Font.DemiBold
-            style: root.raisedInk ? Text.Raised : Text.Normal
-            styleColor: "#4D000000"
-            MouseArea {
-                anchors.fill: parent
-                onClicked: root.openById("weather")
-            }
-        }
-
-        Text {
             id: travelAlert
+            anchors.verticalCenter: parent.verticalCenter
             visible: Weather.travelAlert.length > 0
             width: visible ? (root.mode === "" || root.mode === "alert" ? 240 : 160) : 0
             text: Weather.travelAlert
@@ -382,7 +422,7 @@ Item {
             visible: root.mode === "music"
             anchors.horizontalCenter: parent.horizontalCenter
             anchors.verticalCenter: parent.verticalCenter
-            height: 24
+            height: root.iconMd
             width: lyricPaint.width
             property bool snapWipe: false
             property real wipe: 0
@@ -398,9 +438,11 @@ Item {
             }
             Canvas {
                 id: lyricPaint
-                height: 24
+                height: root.iconMd
+                anchors.verticalCenter: parent.verticalCenter
                 readonly property real maxW: Math.max(40, root.width - leftRow.width - statusRight.width - 24)
                 width: Math.min(lyricMetrics.contentWidth > 0 ? lyricMetrics.contentWidth : lyricMetrics.implicitWidth, maxW)
+                onHeightChanged: requestPaint()
                 onPaint: {
                     const ctx = getContext("2d")
                     ctx.reset()
@@ -468,13 +510,13 @@ Item {
             visible: root.mode === "call"
             anchors.horizontalCenter: parent.horizontalCenter
             anchors.verticalCenter: parent.verticalCenter
-            height: 30
+            height: root.iconMd
             width: callChip.width
             Rectangle {
                 id: callChip
-                width: callInner.width + 18
-                height: 30
-                radius: 15
+                width: callInner.width + 20
+                height: root.iconMd
+                radius: root.iconMd / 2
                 color: SystemState.dark ? "#661C1C1E" : (root.darkContent ? "#99F2F2F7" : "#80F2F2F7")
                 border.color: SystemState.separator
                 border.width: 0.5
@@ -483,13 +525,14 @@ Item {
                     anchors.centerIn: parent
                     spacing: 8
                     Rectangle {
-                        width: 8
-                        height: 8
-                        radius: 4
+                        width: 10
+                        height: 10
+                        radius: 5
                         color: CallSession.ringing ? "#FF9F0A" : "#30D158"
                         anchors.verticalCenter: parent.verticalCenter
                     }
                     Text {
+                        anchors.verticalCenter: parent.verticalCenter
                         text: {
                             const name = CallSession.contactName || CallSession.number || "通话"
                             return CallSession.ringing ? ("来电 · " + name) : ("通话中 · " + name)
@@ -508,9 +551,9 @@ Item {
                     }
                     Rectangle {
                         visible: CallSession.ringing
-                        width: 52
-                        height: 22
-                        radius: 11
+                        width: 58
+                        height: root.iconMd - 8
+                        radius: (root.iconMd - 8) / 2
                         color: "#CC30D158"
                         border.color: "#40FFFFFF"
                         border.width: 0.5
@@ -519,7 +562,7 @@ Item {
                             anchors.centerIn: parent
                             text: "接听"
                             color: "#FFFFFF"
-                            font.pixelSize: 13
+                            font.pixelSize: root.fontMain - 2
                             font.weight: Font.DemiBold
                         }
                         MouseArea {
@@ -528,9 +571,9 @@ Item {
                         }
                     }
                     Rectangle {
-                        width: 52
-                        height: 22
-                        radius: 11
+                        width: 58
+                        height: root.iconMd - 8
+                        radius: (root.iconMd - 8) / 2
                         color: "#CCFF3B30"
                         border.color: "#40FFFFFF"
                         border.width: 0.5
@@ -539,7 +582,7 @@ Item {
                             anchors.centerIn: parent
                             text: CallSession.ringing ? "拒接" : "挂断"
                             color: "#FFFFFF"
-                            font.pixelSize: 13
+                            font.pixelSize: root.fontMain - 2
                             font.weight: Font.DemiBold
                         }
                         MouseArea {
@@ -564,6 +607,8 @@ Item {
                 id: notifyLabel
                 anchors.centerIn: parent
                 width: parent.width
+                height: root.iconMd
+                verticalAlignment: Text.AlignVCenter
                 text: NotificationSession.text
                 horizontalAlignment: Text.AlignHCenter
                 elide: Text.ElideRight
@@ -591,19 +636,22 @@ Item {
 
             Item {
                 id: navTap
-                height: 24
-                width: 26 + 8 + navText.width
+                height: root.iconMd
+                width: root.iconMd + 8 + navText.width
                 Row {
                     anchors.verticalCenter: parent.verticalCenter
                     spacing: 8
                     Canvas {
                         id: arrow
-                        width: 26
-                        height: 24
+                        width: root.iconMd
+                        height: root.iconMd
+                        onWidthChanged: requestPaint()
+                        onHeightChanged: requestPaint()
                         onPaint: {
                             const ctx = getContext("2d")
                             ctx.reset()
                             ctx.imageSmoothingEnabled = true
+                            ctx.scale(width / 26, height / 24)
                             const accent = root.lightInk ? "#30D158" : "#248A3D"
                             ctx.strokeStyle = accent
                             ctx.fillStyle = accent
@@ -658,6 +706,9 @@ Item {
                     }
                     Text {
                         id: navText
+                        anchors.verticalCenter: parent.verticalCenter
+                        height: root.iconMd
+                        verticalAlignment: Text.AlignVCenter
                         width: Math.min(implicitWidth, root.width - leftRow.width - statusRight.width - 56)
                         text: NavSession.text
                         horizontalAlignment: Text.AlignHCenter
@@ -689,6 +740,8 @@ Item {
                 id: alertLabel
                 anchors.centerIn: parent
                 width: parent.width
+                height: root.iconMd
+                verticalAlignment: Text.AlignVCenter
                 text: VehicleState.alertText
                 horizontalAlignment: Text.AlignHCenter
                 elide: Text.ElideRight
@@ -712,27 +765,28 @@ Item {
         anchors.rightMargin: 18
         anchors.top: barStrip.top
         height: root.barH
-        spacing: 9
+        spacing: 10
 
         Row {
-            visible: root.navLive
             spacing: 8
             anchors.verticalCenter: parent.verticalCenter
 
             Item {
                 id: speedGauge
-                width: 44
-                height: 32
+                width: 40
+                height: root.iconMd
                 anchors.verticalCenter: parent.verticalCenter
-                readonly property bool over: VehicleState.speed > NavSession.speedLimit
+                readonly property int limit: root.navLive ? Math.max(30, NavSession.speedLimit) : 120
+                readonly property bool over: root.navLive && NavSession.speedLimit > 0 && VehicleState.speed > NavSession.speedLimit
                 readonly property real ratio: {
-                    const lim = Math.max(30, NavSession.speedLimit)
-                    return Math.max(0, Math.min(1.15, VehicleState.speed / lim))
+                    return Math.max(0, Math.min(1.15, VehicleState.speed / speedGauge.limit))
                 }
 
                 Canvas {
                     id: speedArc
                     anchors.fill: parent
+                    onWidthChanged: requestPaint()
+                    onHeightChanged: requestPaint()
                     onPaint: {
                         const ctx = getContext("2d")
                         ctx.reset()
@@ -740,12 +794,12 @@ Item {
                         ctx.imageSmoothingEnabled = true
                         const cx = width * 0.5
                         const cy = height * 0.72
-                        const r = 15.5
+                        const r = height * 0.48
                         const a0 = Math.PI * 1.12
                         const a1 = Math.PI * 1.88
                         const span = a1 - a0
                         ctx.lineCap = "round"
-                        ctx.lineWidth = 3.2
+                        ctx.lineWidth = height * 0.1
                         ctx.strokeStyle = root.mute
                         ctx.globalAlpha = root.raisedInk ? 0.35 : 0.55
                         ctx.beginPath()
@@ -783,7 +837,7 @@ Item {
                     anchors.bottomMargin: 1
                     text: "" + VehicleState.speed
                     color: speedGauge.over ? "#FF3B30" : root.ink
-                    font.pixelSize: 15
+                    font.pixelSize: root.fontMain - 1
                     font.weight: Font.Bold
                     style: root.raisedInk ? Text.Raised : Text.Normal
                     styleColor: "#4D000000"
@@ -791,15 +845,16 @@ Item {
             }
 
             Item {
-                width: 28
-                height: 28
+                width: 24
+                height: 24
                 anchors.verticalCenter: parent.verticalCenter
+                visible: root.navLive && NavSession.speedLimit > 0
                 Rectangle {
                     anchors.fill: parent
                     radius: width / 2
                     color: "#FFFFFF"
                     border.color: speedGauge.over ? "#FF3B30" : "#E53935"
-                    border.width: 2.6
+                    border.width: 2.4
                 }
                 Text {
                     anchors.centerIn: parent
@@ -813,10 +868,12 @@ Item {
 
         Canvas {
             id: cpIcon
-            width: 20
-            height: 18
+            width: root.iconSm + 2
+            height: root.iconSm
             visible: root.linkCarPlay
             anchors.verticalCenter: parent.verticalCenter
+            onWidthChanged: requestPaint()
+            onHeightChanged: requestPaint()
             onPaint: {
                 const ctx = getContext("2d")
                 ctx.reset()
@@ -863,9 +920,9 @@ Item {
             }
             Connections {
                 target: root
-                function onInkChanged() { cpIcon.requestPaint() }
-                function onLinkCarPlayChanged() { cpIcon.requestPaint() }
-                function onDarkContentChanged() { cpIcon.requestPaint() }
+                function onInkChanged() { root.scheduleSysPaint() }
+                function onLinkCarPlayChanged() { root.scheduleSysPaint() }
+                function onDarkContentChanged() { root.scheduleSysPaint() }
             }
             MouseArea {
                 anchors.fill: parent
@@ -876,10 +933,12 @@ Item {
 
         Canvas {
             id: aaIcon
-            width: 18
-            height: 18
+            width: root.iconSm
+            height: root.iconSm
             visible: root.linkAA
             anchors.verticalCenter: parent.verticalCenter
+            onWidthChanged: requestPaint()
+            onHeightChanged: requestPaint()
             onPaint: {
                 const ctx = getContext("2d")
                 ctx.reset()
@@ -909,9 +968,9 @@ Item {
             }
             Connections {
                 target: root
-                function onInkChanged() { aaIcon.requestPaint() }
-                function onLinkAAChanged() { aaIcon.requestPaint() }
-                function onDarkContentChanged() { aaIcon.requestPaint() }
+                function onInkChanged() { root.scheduleSysPaint() }
+                function onLinkAAChanged() { root.scheduleSysPaint() }
+                function onDarkContentChanged() { root.scheduleSysPaint() }
             }
             MouseArea {
                 anchors.fill: parent
@@ -922,13 +981,16 @@ Item {
 
         Canvas {
             id: airLink
-            width: 16
-            height: 16
+            width: root.iconSm
+            height: root.iconSm
             visible: root.linkAirPlay
             anchors.verticalCenter: parent.verticalCenter
+            onWidthChanged: requestPaint()
+            onHeightChanged: requestPaint()
             onPaint: {
                 const ctx = getContext("2d")
                 ctx.clearRect(0, 0, width, height)
+                ctx.scale(width / 16, height / 16)
                 ctx.strokeStyle = root.ink
                 ctx.fillStyle = root.ink
                 ctx.lineWidth = 1.6
@@ -950,9 +1012,9 @@ Item {
             }
             Connections {
                 target: root
-                function onInkChanged() { airLink.requestPaint() }
-                function onDarkContentChanged() { airLink.requestPaint() }
-                function onLinkAirPlayChanged() { airLink.requestPaint() }
+                function onInkChanged() { root.scheduleSysPaint() }
+                function onDarkContentChanged() { root.scheduleSysPaint() }
+                function onLinkAirPlayChanged() { root.scheduleSysPaint() }
             }
             MouseArea {
                 anchors.fill: parent
@@ -963,13 +1025,16 @@ Item {
 
         Canvas {
             id: muteIcon
-            width: 18
-            height: 16
+            width: root.iconSm + 2
+            height: root.iconSm
             visible: root.muted
             anchors.verticalCenter: parent.verticalCenter
+            onWidthChanged: requestPaint()
+            onHeightChanged: requestPaint()
             onPaint: {
                 const ctx = getContext("2d")
                 ctx.clearRect(0, 0, width, height)
+                ctx.scale(width / 18, height / 16)
                 ctx.fillStyle = root.ink
                 ctx.strokeStyle = root.ink
                 ctx.lineWidth = 1.7
@@ -992,9 +1057,9 @@ Item {
             }
             Connections {
                 target: root
-                function onInkChanged() { muteIcon.requestPaint() }
-                function onDarkContentChanged() { muteIcon.requestPaint() }
-                function onMutedChanged() { muteIcon.requestPaint() }
+                function onInkChanged() { root.scheduleSysPaint() }
+                function onDarkContentChanged() { root.scheduleSysPaint() }
+                function onMutedChanged() { root.scheduleSysPaint() }
             }
             MouseArea {
                 anchors.fill: parent
@@ -1008,6 +1073,8 @@ Item {
             width: 24
             height: 18
             anchors.verticalCenter: parent.verticalCenter
+            onWidthChanged: requestPaint()
+            onHeightChanged: requestPaint()
             onPaint: {
                 const ctx = getContext("2d")
                 ctx.clearRect(0, 0, width, height)
@@ -1016,6 +1083,7 @@ Item {
                 const cy = height - 1.2
                 const active = root.ink
                 const idle = root.mute
+                const radio = SystemState.wifiRadio
                 const up = root.wifiUp
                 const level = up ? SystemState.wifiSignal : 0
                 const a0 = Math.PI * 1.22
@@ -1023,7 +1091,7 @@ Item {
                 ctx.lineCap = "round"
                 ctx.lineWidth = 2.2
                 const arcs = [5.0, 8.8, 12.6]
-                const dim = root.raisedInk ? (SystemState.wifi ? 0.32 : 0.45) : (SystemState.wifi ? 0.75 : 0.55)
+                const dim = root.raisedInk ? (radio ? 0.32 : 0.45) : (radio ? 0.75 : 0.55)
                 for (let i = 0; i < arcs.length; ++i) {
                     const lit = up && level >= i + 1
                     ctx.strokeStyle = lit ? active : idle
@@ -1043,15 +1111,16 @@ Item {
             }
             Connections {
                 target: SystemState
-                function onWifiChanged() { wifi.requestPaint() }
-                function onWifiNameChanged() { wifi.requestPaint() }
-                function onWifiSignalChanged() { wifi.requestPaint() }
+                function onWifiChanged() { root.scheduleSysPaint() }
+                function onWifiRadioChanged() { root.scheduleSysPaint() }
+                function onWifiNameChanged() { root.scheduleSysPaint() }
+                function onWifiSignalChanged() { root.scheduleSysPaint() }
             }
             Connections {
                 target: root
-                function onDarkContentChanged() { wifi.requestPaint() }
-                function onInkChanged() { wifi.requestPaint() }
-                function onMuteChanged() { wifi.requestPaint() }
+                function onDarkContentChanged() { root.scheduleSysPaint() }
+                function onInkChanged() { root.scheduleSysPaint() }
+                function onMuteChanged() { root.scheduleSysPaint() }
             }
             MouseArea {
                 anchors.fill: parent
@@ -1062,53 +1131,55 @@ Item {
 
         Canvas {
             id: bt
-            width: 16
-            height: 20
+            width: 14
+            height: root.iconSm
             anchors.verticalCenter: parent.verticalCenter
+            onWidthChanged: requestPaint()
+            onHeightChanged: requestPaint()
             onPaint: {
                 const ctx = getContext("2d")
                 ctx.clearRect(0, 0, width, height)
                 ctx.imageSmoothingEnabled = true
-                const on = SystemState.bluetooth
+                ctx.scale(width / 14, height / 20)
+                const radio = SystemState.bluetoothLive
+                const up = SystemState.bluetoothConnected
                 const active = root.ink
                 const idle = root.mute
-                ctx.strokeStyle = on ? active : idle
-                ctx.globalAlpha = on ? 1 : (root.raisedInk ? 0.42 : 0.7)
-                ctx.lineWidth = 1.9
+                const dim = root.raisedInk ? (radio ? 0.32 : 0.45) : (radio ? 0.75 : 0.55)
+                ctx.strokeStyle = up ? active : idle
+                ctx.fillStyle = up ? active : idle
+                ctx.globalAlpha = up ? 1 : dim
+                ctx.lineWidth = 1.8
                 ctx.lineCap = "round"
                 ctx.lineJoin = "round"
-                const cx = 8
+                const cx = 14 * 0.42
                 ctx.beginPath()
-                ctx.moveTo(cx, 1.4)
-                ctx.lineTo(cx, 18.6)
-                ctx.moveTo(cx, 5.6)
-                ctx.lineTo(12.6, 2.2)
-                ctx.moveTo(cx, 5.6)
-                ctx.lineTo(12.6, 9.1)
-                ctx.moveTo(cx, 14.2)
-                ctx.lineTo(12.6, 17.6)
-                ctx.moveTo(cx, 14.2)
-                ctx.lineTo(12.6, 10.6)
-                ctx.moveTo(cx, 5.6)
-                ctx.lineTo(3.4, 2.2)
-                ctx.moveTo(cx, 5.6)
-                ctx.lineTo(3.4, 9.1)
-                ctx.moveTo(cx, 14.2)
-                ctx.lineTo(3.4, 17.6)
-                ctx.moveTo(cx, 14.2)
-                ctx.lineTo(3.4, 10.6)
+                ctx.moveTo(cx, 1.6)
+                ctx.lineTo(cx, 18.4)
+                ctx.moveTo(cx, 1.6)
+                ctx.lineTo(14 - 1.8, 6.2)
+                ctx.lineTo(cx, 10.2)
+                ctx.moveTo(cx, 10.2)
+                ctx.lineTo(14 - 1.8, 14.2)
+                ctx.lineTo(cx, 18.4)
+                ctx.moveTo(cx, 10.2)
+                ctx.lineTo(2.0, 5.6)
+                ctx.moveTo(cx, 10.2)
+                ctx.lineTo(2.0, 14.8)
                 ctx.stroke()
                 ctx.globalAlpha = 1
             }
             Connections {
                 target: SystemState
-                function onBluetoothChanged() { bt.requestPaint() }
+                function onBluetoothChanged() { root.scheduleSysPaint() }
+                function onBluetoothLiveChanged() { root.scheduleSysPaint() }
+                function onBluetoothConnectedChanged() { root.scheduleSysPaint() }
             }
             Connections {
                 target: root
-                function onDarkContentChanged() { bt.requestPaint() }
-                function onInkChanged() { bt.requestPaint() }
-                function onMuteChanged() { bt.requestPaint() }
+                function onDarkContentChanged() { root.scheduleSysPaint() }
+                function onInkChanged() { root.scheduleSysPaint() }
+                function onMuteChanged() { root.scheduleSysPaint() }
             }
             MouseArea {
                 anchors.fill: parent
@@ -1118,12 +1189,13 @@ Item {
         }
 
         Item {
-            width: 34
-            height: 16
+            width: root.powerPlugged ? 36 : 32
+            height: root.iconSm
             anchors.verticalCenter: parent.verticalCenter
             Rectangle {
-                width: 30
-                height: 15
+                id: batBody
+                width: 28
+                height: 14
                 radius: 3.5
                 anchors.verticalCenter: parent.verticalCenter
                 color: "transparent"
@@ -1131,19 +1203,53 @@ Item {
                 border.width: 1.4
                 Rectangle {
                     anchors.left: parent.left
-                    anchors.leftMargin: 2
+                    anchors.leftMargin: 2.5
                     anchors.verticalCenter: parent.verticalCenter
-                    width: Math.max(1, 22 * root.batteryPct / 100)
-                    height: 9
+                    width: Math.max(1, (batBody.width - 7) * root.batteryPct / 100)
+                    height: 8
                     radius: 1.5
-                    color: (root.batteryPct <= 20 || VehicleState.batteryLow) ? "#FF3B30" : root.ink
+                    color: root.powerPlugged ? "#34C759"
+                           : ((!root.powerPlugged && (root.batteryPct <= 20 || VehicleState.batteryLow))
+                              ? "#FF3B30" : root.ink)
+                }
+                Canvas {
+                    id: batBolt
+                    anchors.centerIn: parent
+                    width: 10
+                    height: 12
+                    visible: root.powerPlugged
+                    onVisibleChanged: if (visible) requestPaint()
+                    onWidthChanged: requestPaint()
+                    onHeightChanged: requestPaint()
+                    onPaint: {
+                        const ctx = getContext("2d")
+                        ctx.reset()
+                        ctx.clearRect(0, 0, width, height)
+                        ctx.fillStyle = root.raisedInk || root.lightInk ? "#0A0A0A" : "#FFFFFF"
+                        ctx.beginPath()
+                        ctx.moveTo(5.5, 0.5)
+                        ctx.lineTo(2.0, 6.4)
+                        ctx.lineTo(4.8, 6.4)
+                        ctx.lineTo(3.6, 11.5)
+                        ctx.lineTo(8.4, 4.6)
+                        ctx.lineTo(5.6, 4.6)
+                        ctx.closePath()
+                        ctx.fill()
+                    }
+                    Connections {
+                        target: root
+                        function onInkChanged() { batBolt.requestPaint() }
+                        function onRaisedInkChanged() { batBolt.requestPaint() }
+                        function onLightInkChanged() { batBolt.requestPaint() }
+                        function onPowerPluggedChanged() { batBolt.requestPaint() }
+                    }
                 }
             }
             Rectangle {
                 width: 2
                 height: 5.5
                 radius: 0.7
-                anchors.right: parent.right
+                anchors.left: batBody.right
                 anchors.verticalCenter: parent.verticalCenter
                 color: root.ink
             }

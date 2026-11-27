@@ -8,8 +8,6 @@
 #include <QTcpSocket>
 #include <QVariantList>
 
-class MediaSession;
-
 class FileBrowser : public QObject {
     Q_OBJECT
     Q_PROPERTY(QVariantList roots READ roots NOTIFY rootsChanged)
@@ -25,7 +23,7 @@ class FileBrowser : public QObject {
     Q_PROPERTY(QString lastEvent READ lastEvent NOTIFY lastEventChanged)
     Q_PROPERTY(QString pendingVideo READ pendingVideo NOTIFY pendingVideoChanged)
 public:
-    explicit FileBrowser(MediaSession *media = nullptr, QObject *parent = nullptr);
+    explicit FileBrowser(QObject *parent = nullptr);
     ~FileBrowser() override;
 
     QVariantList roots() const { return m_roots; }
@@ -61,6 +59,8 @@ signals:
     void lastEventChanged();
     void pendingVideoChanged();
     void requestOpenApp(const QString &appId);
+    void mediaRescanRequested();
+    void audioOpenRequested(const QString &path);
 
 private:
     struct Client {
@@ -99,7 +99,6 @@ private:
     static QString kindOf(const QString &fileName);
     bool isUsbRoot(const QString &id) const;
 
-    MediaSession *m_media = nullptr;
     QList<Root> m_rootList;
     QVariantList m_roots;
     QString m_rootId;

@@ -294,11 +294,13 @@ void AppCatalog::reload()
 QString AppCatalog::detectRoot() const
 {
     const QString appDir = QCoreApplication::applicationDirPath();
-    const QStringList candidates = {
+    const QString iviRoot = qEnvironmentVariable("IVI_ROOT").trimmed();
+    QStringList candidates = {
         appDir,
         QDir(appDir).filePath(QStringLiteral("../share/mp157-ivi")),
-        QStringLiteral("/opt/ivi")
     };
+    if (!iviRoot.isEmpty())
+        candidates.prepend(iviRoot);
 
     for (const QString &candidate : candidates) {
         const QString root = QDir(candidate).absolutePath();

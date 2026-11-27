@@ -19,6 +19,7 @@
 #include "NavSession.hpp"
 #include "FileBrowser.hpp"
 #include "GpsSource.hpp"
+#include "IviOrchestrator.hpp"
 #include "PodcastSession.hpp"
 #include "RadioSession.hpp"
 #include "StreamSession.hpp"
@@ -35,11 +36,21 @@
 #include <QFileInfo>
 #include <QFont>
 #include <QFontInfo>
+#include <QStringList>
 #include <QGuiApplication>
+#include <QLockFile>
+#include <QStyleHints>
+#include <QKeyEvent>
 #include <QQmlApplicationEngine>
+#include <QQmlContext>
 #include <QQuickImageProvider>
 #include <QQuickStyle>
 #include <QTimer>
+#include <QWindow>
+
+#if defined(Q_OS_LINUX)
+#include "LinuxEvdevKeys.hpp"
+#endif
 
 #include <cstdio>
 #include <cstring>
@@ -170,36 +181,38 @@ private:
 
 }
 
-#if defined(Q_OS_LINUX)
-static void prepareLinuxDisplayEnv()
-{
-    if (qEnvironmentVariableIsEmpty("QT_QPA_EGLFS_PHYSICAL_WIDTH"))
-        qputenv("QT_QPA_EGLFS_PHYSICAL_WIDTH", "154");
-    if (qEnvironmentVariableIsEmpty("QT_QPA_EGLFS_PHYSICAL_HEIGHT"))
-        qputenv("QT_QPA_EGLFS_PHYSICAL_HEIGHT", "87");
-    if (qEnvironmentVariableIsEmpty("QT_QPA_FB_FORCE_FULLSCREEN"))
-        qputenv("QT_QPA_FB_FORCE_FULLSCREEN", "1");
-}
-#endif
-
 int main(int argc, char *argv[])
 {
-#if defined(Q_OS_LINUX)
-    prepareLinuxDisplayEnv();
-#endif
     QGuiApplication app(argc, argv);
     QCoreApplication::setApplicationName(QStringLiteral("ivi-shell"));
     QCoreApplication::setOrganizationName(QStringLiteral("MP157"));
+    QLockFile instanceLock(QDir::temp().filePath(QStringLiteral("ivi-shell.instance.lock")));
+    instanceLock.setStaleLockTime(0);
+    if (!instanceLock.tryLock(100))
+        return 0;
+    if (QStyleHints *hints = app.styleHints()) {
+        hints->setStartDragDistance(2);
+        hints->setStartDragTime(20);
+    }
     setupLogging();
 #ifdef Q_OS_WIN
     app.setFont(QFont(QStringLiteral("Microsoft YaHei UI")));
 #else
     {
-        QFont font(QStringLiteral("Noto Sans CJK SC"));
-        if (!QFontInfo(font).exactMatch())
-            font = QFont(QStringLiteral("Noto Sans CJK"));
-        if (!QFontInfo(font).exactMatch())
-            font = QFont(QStringLiteral("DejaVu Sans"));
+        const QStringList families{
+            QStringLiteral("Microsoft YaHei"),
+            QStringLiteral("Noto Sans CJK SC"),
+            QStringLiteral("Noto Sans CJK"),
+            QStringLiteral("DejaVu Sans"),
+        };
+        QFont font(families.last());
+        for (const QString &name : families) {
+            const QFont candidate(name);
+            if (QFontInfo(candidate).family() == name) {
+                font = candidate;
+                break;
+            }
+        }
         app.setFont(font);
     }
 #endif
@@ -210,105 +223,35 @@ int main(int argc, char *argv[])
     AudioFocus audio;
     WeatherService weather;
     VehicleState vehicle(&weather);
-    CameraService camera(&vehicle);
+    CameraService camera;
     MediaSession media(&system, &audio);
     BluetoothMediaHub btMedia;
-    QObject::connect(&btMedia, &BluetoothMediaHub::activeChanged, &media, [&] {
-        media.setBluetoothSource(btMedia.activeName(), !btMedia.activeAddress().isEmpty());
-    });
-    media.setBluetoothSource(btMedia.activeName(), !btMedia.activeAddress().isEmpty());
     NavSession nav;
     MapTiles mapTiles;
     CallSession call(&audio);
     NotificationSession notifications;
     BluetoothMapClient btMap(&btMedia, &notifications);
     BluetoothAncsClient btAncs(&btMedia, &notifications);
-    RadioSession radio(&audio, &media);
-    PodcastSession podcast(&audio, &media);
-    StreamSession stream(&audio, &media);
-    QObject::connect(&media, &MediaSession::playingChanged, &radio, [&] {
-        if (media.playing()) {
-            if (radio.playing())
-                radio.stop();
-            if (podcast.playing())
-                podcast.stop();
-            if (stream.playing())
-                stream.stop();
-        }
-    });
-    QObject::connect(&radio, &RadioSession::playingChanged, &podcast, [&] {
-        if (radio.playing()) {
-            if (podcast.playing())
-                podcast.stop();
-            if (stream.playing())
-                stream.stop();
-            if (media.playing())
-                media.pause();
-        }
-    });
-    QObject::connect(&podcast, &PodcastSession::playingChanged, &radio, [&] {
-        if (podcast.playing()) {
-            if (radio.playing())
-                radio.stop();
-            if (stream.playing())
-                stream.stop();
-            if (media.playing())
-                media.pause();
-        }
-    });
-    QObject::connect(&stream, &StreamSession::playingChanged, &radio, [&] {
-        if (stream.playing()) {
-            if (radio.playing())
-                radio.stop();
-            if (podcast.playing())
-                podcast.stop();
-            if (media.playing())
-                media.pause();
-        }
-    });
-    FileBrowser files(&media);
+    Q_UNUSED(btMap);
+    Q_UNUSED(btAncs);
+    RadioSession radio(&audio);
+    PodcastSession podcast(&audio);
+    StreamSession stream(&audio);
+    FileBrowser files;
     GpsSource gps;
-    weather.setGpsSource(&gps);
-    mapTiles.setGpsSource(&gps);
-    nav.setGpsSource(&gps);
     AppCatalog catalog;
     WallpaperStore wallpapers;
     CarPlaySession carPlay;
-    carPlay.setGpsSource(&gps);
-    carPlay.setVehicleState(&vehicle);
-    carPlay.setMediaSession(&media);
-    carPlay.setNavSession(&nav);
-    carPlay.setCallSession(&call);
-    carPlay.setNotificationSession(&notifications);
     AndroidAutoSession androidAuto;
-    androidAuto.setGpsSource(&gps);
-    androidAuto.setVehicleState(&vehicle);
-    androidAuto.setNightMode(system.dark());
-    QObject::connect(&system, &SystemState::darkChanged, &androidAuto, [&] {
-        androidAuto.setNightMode(system.dark());
-    });
-    QObject::connect(&carPlay, &CarPlaySession::runningChanged, &androidAuto, [&] {
-        if (carPlay.running() && androidAuto.running())
-            androidAuto.stop();
-    });
-    QObject::connect(&androidAuto, &AndroidAutoSession::runningChanged, &carPlay, [&] {
-        if (androidAuto.running() && carPlay.running())
-            carPlay.stop();
-    });
-    auto syncProjectionFocus = [&] {
-        if (carPlay.running())
-            audio.request(QStringLiteral("carplay"), audio.projectionPriority());
-        else
-            audio.release(QStringLiteral("carplay"));
-        if (androidAuto.running())
-            audio.request(QStringLiteral("androidauto"), audio.projectionPriority());
-        else
-            audio.release(QStringLiteral("androidauto"));
-        if (carPlay.running() || androidAuto.running())
-            btMedia.clearActive();
-    };
-    QObject::connect(&carPlay, &CarPlaySession::runningChanged, &audio, syncProjectionFocus);
-    QObject::connect(&androidAuto, &AndroidAutoSession::runningChanged, &audio, syncProjectionFocus);
+    IviOrchestrator::wireBluetoothMedia(btMedia, media);
+    IviOrchestrator::wireGps(gps, weather, mapTiles, nav);
+    IviOrchestrator::wireWeatherNetwork(system, weather);
+    IviOrchestrator::wireCarPlaySensors(carPlay, gps, vehicle);
+    IviOrchestrator::wireCarPlayRemotes(carPlay, media, nav, call, notifications);
+    IviOrchestrator::wireAndroidAutoSensors(androidAuto, gps, vehicle, system);
+    IviOrchestrator::wireProjection(carPlay, androidAuto, audio, btMedia);
+    IviOrchestrator::wireReverseCamera(vehicle, camera);
+    IviOrchestrator::wireFileBrowser(files, media);
     AirPlayMirrorSession airPlayMirror;
     DlnaRenderer dlna(&audio);
 
@@ -352,6 +295,20 @@ int main(int argc, char *argv[])
         return -1;
 #if defined(Q_OS_LINUX)
     setupSystemdWatchdog(&app);
+    {
+        const QString keyDev = qEnvironmentVariable("IVI_INPUT_DEVICE", QStringLiteral("/dev/input/event1"));
+        auto *keys = new LinuxEvdevKeys(&app);
+        if (keys->start(keyDev)) {
+            QObject::connect(keys, &LinuxEvdevKeys::keyEvent, &app, [](int qtKey, bool pressed) {
+                QWindow *win = QGuiApplication::focusWindow();
+                if (!win)
+                    return;
+                QKeyEvent *ev = new QKeyEvent(pressed ? QEvent::KeyPress : QEvent::KeyRelease,
+                                              qtKey, Qt::NoModifier);
+                QCoreApplication::postEvent(win, ev);
+            });
+        }
+    }
 #endif
     return app.exec();
 }

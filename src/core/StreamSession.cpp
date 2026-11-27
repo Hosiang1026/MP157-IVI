@@ -1,7 +1,6 @@
 #include "StreamSession.hpp"
 
 #include "AudioFocus.hpp"
-#include "MediaSession.hpp"
 
 #include <QCryptographicHash>
 #include <QJsonArray>
@@ -49,10 +48,9 @@ QVariantMap trackMap(const QString &id, const QString &title, const QString &art
 
 } // namespace
 
-StreamSession::StreamSession(AudioFocus *audio, MediaSession *media, QObject *parent)
+StreamSession::StreamSession(AudioFocus *audio, QObject *parent)
     : QObject(parent)
     , m_audio(audio)
-    , m_media(media)
     , m_status(QStringLiteral("未连接"))
 {
     loadConfig();
@@ -543,8 +541,6 @@ void StreamSession::playIndex(int index)
     if (url.isEmpty())
         return;
 
-    if (m_media && m_media->playing())
-        m_media->pause();
     if (m_audio)
         m_audio->request(QStringLiteral("stream"), m_audio->radioPriority());
 

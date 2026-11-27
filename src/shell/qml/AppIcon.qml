@@ -11,6 +11,7 @@ Item {
     property int iconSize: 120
     property int labelSize: 22
     property bool dimmed: false
+    property bool lite: false
     signal clicked()
     signal holdDrag(real sceneX, real sceneY)
     signal holdMove(real sceneX, real sceneY)
@@ -20,13 +21,14 @@ Item {
     readonly property real squircle: 0.2237
 
     opacity: dimmed ? 0.32 : 1
-    scale: area.pressed && !area.dragging ? 0.86 : 1
+    scale: (!root.lite && area.pressed && !area.dragging) ? 0.92 : 1
     Behavior on scale {
-        NumberAnimation { duration: 220; easing.type: Easing.OutBack; easing.overshoot: 2.2 }
+        enabled: !root.lite
+        NumberAnimation { duration: 90; easing.type: Easing.OutCubic }
     }
-    Behavior on opacity { NumberAnimation { duration: 160 } }
 
     Column {
+        id: col
         anchors.horizontalCenter: parent.horizontalCenter
         y: root.showLabel ? 2 : Math.max(0, (root.height - height) / 2)
         spacing: Math.max(6, Math.round(root.iconSize * 0.07))
@@ -38,40 +40,17 @@ Item {
             anchors.horizontalCenter: parent.horizontalCenter
 
             Rectangle {
-                anchors.horizontalCenter: parent.horizontalCenter
-                y: Math.max(4, Math.round(root.iconSize * 0.05))
-                width: root.iconSize
-                height: root.iconSize
-                radius: root.iconSize * root.squircle
-                color: "#000000"
-                opacity: 0.22
-                scale: 0.97
-                z: -1
-            }
-            Rectangle {
-                anchors.horizontalCenter: parent.horizontalCenter
-                y: Math.max(2, Math.round(root.iconSize * 0.025))
-                width: root.iconSize
-                height: root.iconSize
-                radius: root.iconSize * root.squircle
-                color: "#000000"
-                opacity: 0.12
-                scale: 0.99
-                z: -1
-            }
-
-            Rectangle {
                 id: tile
                 width: root.iconSize
                 height: root.iconSize
                 radius: root.iconSize * root.squircle
                 anchors.fill: parent
-                antialiasing: true
+                antialiasing: !root.lite
                 gradient: Gradient {
-                    GradientStop { position: 0.0; color: Qt.lighter(root.tileColor, 1.28) }
-                    GradientStop { position: 0.42; color: Qt.lighter(root.tileColor, 1.06) }
+                    GradientStop { position: 0.0; color: root.lite ? root.tileColor : Qt.lighter(root.tileColor, 1.28) }
+                    GradientStop { position: 0.42; color: root.lite ? root.tileColor : Qt.lighter(root.tileColor, 1.06) }
                     GradientStop { position: 0.78; color: root.tileColor }
-                    GradientStop { position: 1.0; color: Qt.darker(root.tileColor, 1.12) }
+                    GradientStop { position: 1.0; color: root.lite ? root.tileColor : Qt.darker(root.tileColor, 1.12) }
                 }
 
                 Item {
@@ -86,8 +65,10 @@ Item {
                         source: root.iconSource
                         visible: root.iconSource !== "" && !root.drawn
                         fillMode: Image.PreserveAspectFit
-                        mipmap: true
-                        smooth: true
+                        mipmap: false
+                        smooth: !root.lite
+                        asynchronous: true
+                        cache: true
                     }
 
                     AppGlyph {
@@ -108,6 +89,7 @@ Item {
                 }
 
                 Rectangle {
+                    visible: !root.lite
                     anchors.fill: parent
                     radius: parent.radius
                     gradient: Gradient {
@@ -120,21 +102,72 @@ Item {
                 }
 
                 Rectangle {
+                    visible: !root.lite
                     anchors.fill: parent
                     radius: parent.radius
                     color: "transparent"
                     border.width: 1
-                    border.color: "#40FFFFFF"
-                    opacity: 0.9
+                    border.color: "#59FFFFFF"
                 }
 
-                Rectangle {
+                MouseArea {
+                    id: area
                     anchors.fill: parent
-                    anchors.margins: 1
-                    radius: Math.max(0, parent.radius - 1)
-                    color: "transparent"
-                    border.width: 1
-                    border.color: "#18000000"
+                    preventStealing: dragging
+                    propagateComposedEvents: true
+                    property bool dragging: false
+                    property bool movedIcon: false
+                    property real sx: 0
+                    property real sy: 0
+
+                    function scenePoint(x, y) {
+                        return mapToItem(null, x, y)
+                    }
+
+                    Timer {
+                        id: hold
+                        interval: 320
+                        onTriggered: {
+                            area.dragging = true
+                            area.movedIcon = true
+                            const p = area.scenePoint(area.sx, area.sy)
+                            root.holdDrag(p.x, p.y)
+                        }
+                    }
+
+                    onPressed: function (mouse) {
+                        sx = mouse.x
+                        sy = mouse.y
+                        dragging = false
+                        movedIcon = false
+                        hold.start()
+                    }
+                    onPositionChanged: function (mouse) {
+                        if (!dragging) {
+                            const adx = Math.abs(mouse.x - sx)
+                            const ady = Math.abs(mouse.y - sy)
+                            if (adx > 8 || ady > 8)
+                                hold.stop()
+                            return
+                        }
+                        const p = scenePoint(mouse.x, mouse.y)
+                        root.holdMove(p.x, p.y)
+                    }
+                    onReleased: function (mouse) {
+                        hold.stop()
+                        if (dragging) {
+                            dragging = false
+                            const p = scenePoint(mouse.x, mouse.y)
+                            root.holdDrop(p.x, p.y)
+                            return
+                        }
+                        if (!movedIcon)
+                            root.clicked()
+                    }
+                    onCanceled: {
+                        hold.stop()
+                        dragging = false
+                    }
                 }
             }
         }
@@ -151,66 +184,8 @@ Item {
             horizontalAlignment: Text.AlignHCenter
             elide: Text.ElideRight
             anchors.horizontalCenter: parent.horizontalCenter
-            style: Text.Raised
+            style: root.lite ? Text.Normal : Text.Raised
             styleColor: WallpaperStore.darkBackdrop ? "#66000000" : "#66FFFFFF"
-        }
-    }
-
-    MouseArea {
-        id: area
-        anchors.fill: parent
-        preventStealing: dragging
-        property bool dragging: false
-        property bool movedIcon: false
-        property real sx: 0
-        property real sy: 0
-
-        function scenePoint(x, y) {
-            return mapToItem(null, x, y)
-        }
-
-        Timer {
-            id: hold
-            interval: 280
-            onTriggered: {
-                area.dragging = true
-                area.movedIcon = true
-                const p = area.scenePoint(area.sx, area.sy)
-                root.holdDrag(p.x, p.y)
-            }
-        }
-
-        onPressed: function (mouse) {
-            sx = mouse.x
-            sy = mouse.y
-            dragging = false
-            movedIcon = false
-            hold.start()
-        }
-        onPositionChanged: function (mouse) {
-            if (!dragging) {
-                if (Math.abs(mouse.x - sx) > 10 || Math.abs(mouse.y - sy) > 10)
-                    hold.stop()
-                return
-            }
-            const p = scenePoint(mouse.x, mouse.y)
-            root.holdMove(p.x, p.y)
-        }
-        onReleased: function (mouse) {
-            hold.stop()
-            if (!dragging)
-                return
-            dragging = false
-            const p = scenePoint(mouse.x, mouse.y)
-            root.holdDrop(p.x, p.y)
-        }
-        onCanceled: {
-            hold.stop()
-            dragging = false
-        }
-        onClicked: {
-            if (!movedIcon)
-                root.clicked()
         }
     }
 }

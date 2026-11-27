@@ -252,6 +252,13 @@ bool Iap2LinkEngine::parseAvailable(qint64 nowMillis)
         return true;
     }
 
+    // Wireless initiator may already be Negotiating when the phone echoes FF55 marker
+    // (link frames start FF5A, so this never collides with a real header).
+    if (m_receive.size() >= iap2Marker().size() && m_receive.matches(iap2Marker())) {
+        m_receive.discard(iap2Marker().size());
+        return true;
+    }
+
     if (m_awaitingPayload.has_value()) {
         const Header pending = *m_awaitingPayload;
         const int payloadWithChecksumBytes = pending.length - kHeaderBytes;

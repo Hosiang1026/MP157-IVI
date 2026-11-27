@@ -1,5 +1,7 @@
 #pragma once
 
+#include "AudioFocus.hpp"
+
 #include <QImage>
 #include <QQuickPaintedItem>
 #include <QString>
@@ -14,6 +16,7 @@ class VideoScreen : public QQuickPaintedItem {
     Q_PROPERTY(bool preview READ preview WRITE setPreview NOTIFY previewChanged)
     Q_PROPERTY(int position READ position NOTIFY positionChanged)
     Q_PROPERTY(int duration READ duration NOTIFY durationChanged)
+    Q_PROPERTY(AudioFocus *audioFocus READ audioFocus WRITE setAudioFocus NOTIFY audioFocusChanged)
 public:
     explicit VideoScreen(QQuickItem *parent = nullptr);
 
@@ -21,6 +24,8 @@ public:
     void setClipName(const QString &name);
     bool playing() const;
     void setPlaying(bool value);
+    AudioFocus *audioFocus() const { return m_audio; }
+    void setAudioFocus(AudioFocus *audio);
     bool preview() const;
     void setPreview(bool value);
     int position() const;
@@ -36,13 +41,16 @@ signals:
     void previewChanged();
     void positionChanged();
     void durationChanged();
+    void audioFocusChanged();
     void ended();
 
 private:
     void load(const QString &path);
     void reload();
     void tick();
+    void syncAudioFocus();
 
+    AudioFocus *m_audio = nullptr;
     QString m_clip;
     QVector<QImage> m_frames;
     int m_frame = 0;

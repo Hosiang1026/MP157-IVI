@@ -13,7 +13,6 @@
 #include <functional>
 
 class AudioFocus;
-class MediaSession;
 
 class StreamSession : public QObject {
     Q_OBJECT
@@ -33,7 +32,7 @@ class StreamSession : public QObject {
     Q_PROPERTY(QVariantList tracks READ tracks NOTIFY tracksChanged)
     Q_PROPERTY(QVariantList albums READ albums NOTIFY albumsChanged)
 public:
-    StreamSession(AudioFocus *audio, MediaSession *media, QObject *parent = nullptr);
+    StreamSession(AudioFocus *audio, QObject *parent = nullptr);
     ~StreamSession() override;
 
     bool playing() const { return m_player.playing(); }
@@ -100,7 +99,6 @@ private:
     void getJsonAuth(const QUrl &url, const std::function<void(const QJsonObject &)> &ok);
 
     AudioFocus *m_audio = nullptr;
-    MediaSession *m_media = nullptr;
     FfmpegUrlPlayer m_player;
     QNetworkAccessManager m_net;
     QString m_backend = QStringLiteral("subsonic");

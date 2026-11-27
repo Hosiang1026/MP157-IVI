@@ -11,7 +11,7 @@ Item {
         to: Math.PI * 2
         duration: 4200
         loops: Animation.Infinite
-        running: root.visible
+        running: false
     }
 
     Canvas {

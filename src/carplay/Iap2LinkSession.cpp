@@ -250,12 +250,17 @@ QByteArray Iap2LinkSessionWorker::readBytes(int maxBytes)
         return m_read(maxBytes);
     if (!m_device || !m_device->isOpen())
         return {};
-    if (m_device->bytesAvailable() <= 0) {
-        m_device->waitForReadyRead(0);
-        if (m_device->bytesAvailable() <= 0)
-            return {};
-    }
-    return m_device->read(qMin(qint64(maxBytes), m_device->bytesAvailable()));
+    // Non-blocking RFCOMM may report 0 via QIODevice until FIONREAD is wired;
+    // always attempt a read so Linux sockets are drained.
+    const qint64 avail = m_device->bytesAvailable();
+    if (avail > 0)
+        return m_device->read(qMin(qint64(maxBytes), avail));
+    m_device->waitForReadyRead(0);
+    const qint64 again = m_device->bytesAvailable();
+    if (again > 0)
+        return m_device->read(qMin(qint64(maxBytes), again));
+    QByteArray probe = m_device->read(maxBytes);
+    return probe;
 }
 
 Iap2LinkSession::Iap2LinkSession(QObject *parent)

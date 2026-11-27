@@ -1,0 +1,13 @@
+[Unit]
+Description=IVI TF card automount
+DefaultDependencies=no
+After=local-fs.target
+Before=ivi-shell.service
+
+[Service]
+Type=oneshot
+ExecStart=/opt/ivi/ivi-tf-mount.sh scan
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

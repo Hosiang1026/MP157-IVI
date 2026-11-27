@@ -153,7 +153,6 @@ bool verifyDigest(const QByteArray &p7b, const QByteArray &challenge, const QByt
 #include <openssl/ecdsa.h>
 #include <openssl/evp.h>
 #include <openssl/pkcs7.h>
-#include <openssl/pkcs8.h>
 #include <openssl/x509.h>
 
 QByteArray signDigest(const QByteArray &pk8, const QByteArray &challenge, QString *error)

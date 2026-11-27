@@ -1,6 +1,7 @@
 #pragma once
 
-#include <QFile>
+#include "GpsSerialPort.hpp"
+
 #include <QObject>
 #include <QString>
 #include <QTimer>
@@ -61,7 +62,7 @@ private:
                             double *outLat, double *outLon);
     void applyFix(double lat, double lon, double alt, double speedKnots, double course, bool valid);
 
-    QFile m_port;
+    GpsSerialPort m_port;
     QTimer m_timer;
     QByteArray m_buf;
     QString m_device;

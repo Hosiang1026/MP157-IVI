@@ -6,13 +6,17 @@ import IviShell
 Item {
     id: root
     focus: true
-    property string pendingWifiSsid: ""
-    property string pendingWifiPass: ""
     property bool showConnectActions: false
 
-    function tryAutoConnect() {
-        CarPlaySession.reconnectLast()
+    readonly property bool connectEnabled: CarPlaySession.running || CarPlaySession.canStart
+
+    Component.onCompleted: {
         root.showConnectActions = !CarPlaySession.running
+        Qt.callLater(function () {
+            CarPlaySession.refreshBluetooth()
+            CarPlaySession.refreshWifi()
+            CarPlaySession.refreshUsb()
+        })
     }
 
     function clearConnectFocus() {
@@ -29,6 +33,11 @@ Item {
             if (CarPlaySession.hasVideo)
                 root.clearConnectFocus()
         }
+        function onConnectionLogChanged() {
+            Qt.callLater(function () {
+                logFlick.contentY = Math.max(0, logFlick.contentHeight - logFlick.height)
+            })
+        }
     }
 
     Rectangle {
@@ -37,12 +46,15 @@ Item {
         color: "#000000"
     }
 
-    CarPlayVideoItem {
-        id: videoSurface
+    Loader {
+        id: videoLoader
         anchors.fill: parent
-        visible: CarPlaySession.hasVideo || videoSurface.contentWidth > 0
         z: 10
-        session: CarPlaySession
+        active: CarPlaySession.hasVideo
+        sourceComponent: CarPlayVideoItem {
+            anchors.fill: parent
+            session: CarPlaySession
+        }
     }
 
     MultiPointTouchArea {
@@ -64,638 +76,303 @@ Item {
             CarPlaySession.sendTouch(x, y, down)
         }
 
-        onPressed: function(points) {
+        onPressed: function (points) {
             if (points.length > 0)
                 send(points[0], true)
         }
-        onUpdated: function(points) {
+        onUpdated: function (points) {
             if (points.length > 0)
                 send(points[0], true)
         }
-        onReleased: function(points) {
+        onReleased: function (points) {
             if (points.length > 0)
                 send(points[0], false)
             else
                 CarPlaySession.sendTouch(lastX, lastY, false)
         }
-        onCanceled: function() {
+        onCanceled: function () {
             CarPlaySession.sendTouch(lastX, lastY, false)
         }
     }
 
-    Flickable {
+    Item {
         id: connectPage
         anchors.fill: parent
         visible: !CarPlaySession.hasVideo
-        contentWidth: width
-        contentHeight: col.height + 40
-        clip: true
-        boundsBehavior: Flickable.StopAtBounds
-        onVisibleChanged: {
-            if (!visible)
-                root.clearConnectFocus()
-        }
+        anchors.margins: 16
 
         Column {
-            id: col
-            y: 20
-            width: Math.min(720, connectPage.width - 56)
-            anchors.horizontalCenter: parent.horizontalCenter
-            spacing: 18
+            id: topCol
+            width: parent.width
+            spacing: 12
 
-            Text {
+            Row {
                 width: parent.width
-                text: "无线连接 · 有线请用前排 USB 互联口"
-                color: SystemState.secondary
-                font.pixelSize: 15
-            }
-
-            Rectangle {
-                width: parent.width
-                height: statusCol.height + 28
-                radius: 16
-                color: SystemState.card
-                border.width: 0
-
-                Column {
-                    id: statusCol
-                    x: 18
-                    y: 14
-                    width: parent.width - 36
-                    spacing: 8
-
-                    Row {
-                        spacing: 10
-                        Rectangle {
-                            width: 8
-                            height: 8
-                            radius: 4
-                            anchors.verticalCenter: parent.verticalCenter
-                            color: CarPlaySession.running ? SystemState.warning
-                                   : CarPlaySession.identityReady ? SystemState.success : SystemState.danger
-                        }
-                        Text {
-                            anchors.verticalCenter: parent.verticalCenter
-                            text: CarPlaySession.status
-                            color: SystemState.ink
-                            font.pixelSize: 16
-                            font.bold: true
-                        }
-                    }
-                    Text {
-                        width: parent.width
-                        wrapMode: Text.WordWrap
-                        text: CarPlaySession.detail
-                        color: SystemState.secondary
-                        font.pixelSize: 13
-                        visible: text.length > 0
-                    }
+                spacing: 10
+                Rectangle {
+                    width: 8
+                    height: 8
+                    radius: 4
+                    anchors.verticalCenter: parent.verticalCenter
+                    color: CarPlaySession.running ? SystemState.warning
+                           : CarPlaySession.identityReady ? SystemState.success : SystemState.danger
+                }
+                Text {
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: CarPlaySession.status
+                    color: SystemState.ink
+                    font.pixelSize: 17
+                    font.bold: true
                 }
             }
 
             Row {
-                width: parent.width
-                spacing: 12
-                visible: root.showConnectActions || CarPlaySession.running
-
-                IosPressable {
-                    width: parent.width - 120
-                    height: 50
-                    enabled: CarPlaySession.canStart
-                    visible: root.showConnectActions || CarPlaySession.running
-                    onClicked: CarPlaySession.start()
+                spacing: 8
+                Repeater {
+                    model: [
+                        { label: "无线连接", mode: 0 },
+                        { label: "有线连接", mode: 1 }
+                    ]
                     Rectangle {
-                        anchors.fill: parent
-                        radius: 14
-                        gradient: Gradient {
-                            orientation: Gradient.Horizontal
-                            GradientStop {
-                                position: 0.0
-                                color: CarPlaySession.canStart ? SystemState.tint : SystemState.elevated
-                            }
-                            GradientStop {
-                                position: 1.0
-                                color: CarPlaySession.canStart ? SystemState.tint : SystemState.fill
-                            }
-                        }
+                        required property var modelData
+                        width: tabTxt.implicitWidth + 28
+                        height: 36
+                        radius: 10
+                        color: CarPlaySession.linkMode === modelData.mode ? SystemState.tint : SystemState.fill
                         Text {
+                            id: tabTxt
                             anchors.centerIn: parent
-                            text: CarPlaySession.running ? "连接中…" : "开始 CarPlay"
-                            color: "#FFFFFF"
-                            font.pixelSize: 17
+                            text: modelData.label
+                            color: CarPlaySession.linkMode === modelData.mode ? "#FFFFFF" : SystemState.ink
+                            font.pixelSize: 14
                             font.bold: true
                         }
-                    }
-                }
-                IosPressable {
-                    width: 108
-                    height: 50
-                    onClicked: {
-                        CarPlaySession.stop()
-                        root.showConnectActions = true
-                    }
-                    Rectangle {
-                        anchors.fill: parent
-                        radius: 14
-                        color: CarPlaySession.running ? SystemState.danger : SystemState.fill
-                        Text {
-                            anchors.centerIn: parent
-                            text: "断开"
-                            color: CarPlaySession.running ? "#FFFFFF" : SystemState.secondary
-                            font.pixelSize: 16
-                            font.bold: true
+                        MouseArea {
+                            anchors.fill: parent
+                            enabled: !CarPlaySession.running
+                            onClicked: CarPlaySession.linkMode = modelData.mode
                         }
                     }
                 }
             }
 
             Rectangle {
+                id: envCard
                 width: parent.width
-                height: 40
-                radius: 10
-                color: SystemState.elevated
-                visible: (root.showConnectActions || CarPlaySession.running)
-                         && ((!CarPlaySession.canStart && !CarPlaySession.running) || CarPlaySession.running)
-                Text {
-                    anchors.fill: parent
+                height: Math.max(envCol.implicitHeight + 20, 72)
+                radius: 14
+                color: SystemState.card
+
+                Column {
+                    id: envCol
+                    anchors.left: parent.left
+                    anchors.right: connectBtn.left
+                    anchors.verticalCenter: parent.verticalCenter
                     anchors.leftMargin: 14
-                    anchors.rightMargin: 14
-                    verticalAlignment: Text.AlignVCenter
-                    wrapMode: Text.WordWrap
-                    text: CarPlaySession.running
-                          ? "正在连接 CarPlay，可点「断开」取消"
-                          : !CarPlaySession.identityReady ? "MFi 身份未就绪"
-                          : !CarPlaySession.wifiConnected ? "请先连接 Wi‑Fi"
-                          : CarPlaySession.wifiPassword.length === 0 ? "请填写当前 Wi‑Fi 密码"
-                          : CarPlaySession.bluetoothAddress.length === 0 ? "请先选择已配对的手机"
-                          : "请确认手机已配对后再开始"
-                    color: SystemState.warning
-                    font.pixelSize: 13
-                }
-            }
+                    anchors.rightMargin: 10
+                    spacing: 8
 
-            Column {
-                width: parent.width
-                spacing: 8
-
-                Row {
-                    width: parent.width
-                    Text {
-                        anchors.verticalCenter: parent.verticalCenter
-                        text: "手机"
-                        color: SystemState.secondary
-                        font.pixelSize: 13
-                        font.bold: true
-                        font.letterSpacing: 0.8
-                    }
-                    Item { width: parent.width - 120; height: 1 }
-                    IosPressable {
-                        width: 64
-                        height: 28
-                        onClicked: CarPlaySession.refreshBluetooth()
+                    Row {
+                        width: parent.width
+                        spacing: 8
+                        visible: CarPlaySession.linkMode === 0
                         Rectangle {
-                            anchors.fill: parent
-                            radius: 14
-                            color: SystemState.fill
-                            Text {
-                                anchors.centerIn: parent
-                                text: "刷新"
-                                color: SystemState.tint
-                                font.pixelSize: 13
-                                font.bold: true
-                            }
+                            width: 7
+                            height: 7
+                            radius: 4
+                            anchors.verticalCenter: parent.verticalCenter
+                            color: CarPlaySession.bluetoothConnected ? SystemState.success : SystemState.danger
+                        }
+                        Text {
+                            width: parent.width - 20
+                            anchors.verticalCenter: parent.verticalCenter
+                            elide: Text.ElideRight
+                            text: CarPlaySession.bluetoothConnected
+                                  ? ("蓝牙  " + (CarPlaySession.bluetoothName.length
+                                     ? CarPlaySession.bluetoothName + "  ·  " : "")
+                                     + CarPlaySession.bluetoothAddress)
+                                  : "蓝牙  未连接"
+                            color: CarPlaySession.bluetoothConnected ? SystemState.ink : SystemState.secondary
+                            font.pixelSize: 14
+                        }
+                    }
+
+                    Row {
+                        width: parent.width
+                        spacing: 8
+                        visible: CarPlaySession.linkMode === 0
+                        Rectangle {
+                            width: 7
+                            height: 7
+                            radius: 4
+                            anchors.verticalCenter: parent.verticalCenter
+                            color: CarPlaySession.wifiConnected ? SystemState.success : SystemState.danger
+                        }
+                        Text {
+                            width: parent.width - 20
+                            anchors.verticalCenter: parent.verticalCenter
+                            elide: Text.ElideRight
+                            text: CarPlaySession.wifiConnected
+                                  ? ("Wi‑Fi  " + CarPlaySession.wifiSsid
+                                     + (CarPlaySession.wifiIpv4.length
+                                        ? ("  ·  " + CarPlaySession.wifiIpv4 + ":7000") : ""))
+                                  : "Wi‑Fi  未连接"
+                            color: CarPlaySession.wifiConnected ? SystemState.ink : SystemState.secondary
+                            font.pixelSize: 14
+                        }
+                    }
+
+                    Row {
+                        width: parent.width
+                        spacing: 8
+                        visible: CarPlaySession.linkMode === 1
+                        Rectangle {
+                            width: 7
+                            height: 7
+                            radius: 4
+                            anchors.verticalCenter: parent.verticalCenter
+                            color: CarPlaySession.usbPhoneConnected ? SystemState.success : SystemState.danger
+                        }
+                        Text {
+                            width: parent.width - 20
+                            anchors.verticalCenter: parent.verticalCenter
+                            elide: Text.ElideRight
+                            text: CarPlaySession.usbPhoneConnected
+                                  ? ("USB  " + (CarPlaySession.usbPhoneLabel.length
+                                     ? CarPlaySession.usbPhoneLabel : "已连接手机"))
+                                  : "USB  未检测到手机"
+                            color: CarPlaySession.usbPhoneConnected ? SystemState.ink : SystemState.secondary
+                            font.pixelSize: 14
                         }
                     }
                 }
 
                 Rectangle {
-                    width: parent.width
-                    radius: 16
-                    color: SystemState.card
-                    border.width: 0
-                    height: btInner.height
+                    id: connectBtn
+                    width: 108
+                    height: 44
+                    anchors.right: parent.right
+                    anchors.rightMargin: 10
+                    anchors.verticalCenter: parent.verticalCenter
+                    radius: 12
+                    color: CarPlaySession.running ? SystemState.danger
+                           : root.connectEnabled ? SystemState.tint : SystemState.fill
+                    opacity: !root.connectEnabled ? 0.45
+                             : (connectMa.pressed ? 0.85 : 1)
 
-                    Column {
-                        id: btInner
-                        width: parent.width
-
-                        Rectangle {
-                            width: parent.width
-                            height: 44
-                            color: "transparent"
-                            visible: CarPlaySession.bluetoothAddress.length > 0
-                            Text {
-                                anchors.left: parent.left
-                                anchors.leftMargin: 16
-                                anchors.verticalCenter: parent.verticalCenter
-                                width: parent.width - 32
-                                elide: Text.ElideRight
-                                text: "已选  " + (CarPlaySession.bluetoothName.length
-                                      ? CarPlaySession.bluetoothName + "  ·  " : "")
-                                      + CarPlaySession.bluetoothAddress
-                                color: SystemState.tint
-                                font.pixelSize: 13
-                            }
-                        }
-                        Rectangle {
-                            width: parent.width - 32
-                            height: 0.5
-                            x: 16
-                            color: SystemState.separator
-                            visible: CarPlaySession.bluetoothAddress.length > 0
-                                     && CarPlaySession.bluetoothDevices.length > 0
-                        }
-
-                        Repeater {
-                            model: CarPlaySession.bluetoothDevices
-                            delegate: Rectangle {
-                                id: btRow
-                                required property var modelData
-                                required property int index
-                                width: btInner.width
-                                height: 56
-                                color: String(modelData.address).toUpperCase() === CarPlaySession.bluetoothAddress
-                                       ? SystemState.selected : "transparent"
-
-                                Rectangle {
-                                    anchors.left: parent.left
-                                    anchors.leftMargin: 16
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    width: 36
-                                    height: 36
-                                    radius: 18
-                                    color: String(btRow.modelData.address).toUpperCase() === CarPlaySession.bluetoothAddress
-                                           ? SystemState.tint : SystemState.fill
-                                    Text {
-                                        anchors.centerIn: parent
-                                        text: {
-                                            const n = String(btRow.modelData.name || "?")
-                                            return n.length ? n.charAt(0).toUpperCase() : "?"
-                                        }
-                                        color: "#FFFFFF"
-                                        font.pixelSize: 15
-                                        font.bold: true
-                                    }
-                                }
-
-                                Column {
-                                    anchors.left: parent.left
-                                    anchors.leftMargin: 64
-                                    anchors.right: actionBtn.left
-                                    anchors.rightMargin: 10
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    spacing: 2
-                                    Text {
-                                        width: parent.width
-                                        text: btRow.modelData.name && String(btRow.modelData.name).length
-                                              ? btRow.modelData.name : "未知设备"
-                                        color: SystemState.ink
-                                        font.pixelSize: 15
-                                        elide: Text.ElideRight
-                                    }
-                                    Text {
-                                        width: parent.width
-                                        text: btRow.modelData.address
-                                              + (btRow.modelData.paired ? "  ·  已配对" : "  ·  未配对")
-                                              + (btRow.modelData.connected ? "  ·  链路中" : "")
-                                        color: SystemState.secondary
-                                        font.pixelSize: 12
-                                        elide: Text.ElideRight
-                                    }
-                                }
-
-                                IosPressable {
-                                    id: actionBtn
-                                    anchors.right: parent.right
-                                    anchors.rightMargin: 14
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    width: 64
-                                    height: 30
-                                    z: 2
-                                    onClicked: {
-                                        const addr = String(btRow.modelData.address)
-                                        const name = String(btRow.modelData.name || "")
-                                        if (btRow.modelData.paired)
-                                            CarPlaySession.selectBluetooth(addr, name)
-                                        else
-                                            CarPlaySession.pairBluetooth(addr)
-                                    }
-                                    Rectangle {
-                                        anchors.fill: parent
-                                        radius: 15
-                                        color: btRow.modelData.paired ? SystemState.tint : SystemState.elevated
-                                        Text {
-                                            anchors.centerIn: parent
-                                            text: btRow.modelData.paired ? "选择" : "配对"
-                                            color: "#FFFFFF"
-                                            font.pixelSize: 13
-                                            font.bold: true
-                                        }
-                                    }
-                                }
-
-                                Rectangle {
-                                    anchors.left: parent.left
-                                    anchors.leftMargin: 64
-                                    anchors.right: parent.right
-                                    anchors.bottom: parent.bottom
-                                    height: 0.5
-                                    color: SystemState.separator
-                                    visible: btRow.index < CarPlaySession.bluetoothDevices.length - 1
-                                }
-
-                                MouseArea {
-                                    anchors.fill: parent
-                                    z: 1
-                                    onClicked: {
-                                        const addr = String(btRow.modelData.address)
-                                        const name = String(btRow.modelData.name || "")
-                                        if (btRow.modelData.paired)
-                                            CarPlaySession.selectBluetooth(addr, name)
-                                        else
-                                            CarPlaySession.pairBluetooth(addr)
-                                    }
-                                }
-                            }
-                        }
-
-                        Item {
-                            width: btInner.width
-                            height: 48
-                            visible: CarPlaySession.bluetoothDevices.length === 0
-                            Text {
-                                anchors.centerIn: parent
-                                text: "暂无设备，点刷新扫描"
-                                color: SystemState.secondary
-                                font.pixelSize: 13
-                            }
-                        }
-                    }
-                }
-            }
-
-            Column {
-                width: parent.width
-                spacing: 8
-
-                Row {
-                    width: parent.width
                     Text {
-                        anchors.verticalCenter: parent.verticalCenter
-                        text: "Wi‑Fi"
-                        color: SystemState.secondary
-                        font.pixelSize: 13
+                        anchors.centerIn: parent
+                        text: CarPlaySession.running ? "断开" : "连接"
+                        color: root.connectEnabled || CarPlaySession.running ? "#FFFFFF" : SystemState.secondary
+                        font.pixelSize: 15
                         font.bold: true
-                        font.letterSpacing: 0.8
                     }
-                    Item { width: parent.width - 120; height: 1 }
-                    IosPressable {
-                        width: 64
-                        height: 28
-                        onClicked: CarPlaySession.refreshWifi()
-                        Rectangle {
-                            anchors.fill: parent
-                            radius: 14
-                            color: SystemState.fill
-                            Text {
-                                anchors.centerIn: parent
-                                text: "刷新"
-                                color: SystemState.tint
-                                font.pixelSize: 13
-                                font.bold: true
+
+                    MouseArea {
+                        id: connectMa
+                        anchors.fill: parent
+                        enabled: root.connectEnabled
+                        property bool armed: true
+                        onClicked: {
+                            if (!armed)
+                                return
+                            armed = false
+                            armTimer.restart()
+                            if (CarPlaySession.running) {
+                                CarPlaySession.stop()
+                                root.showConnectActions = true
+                            } else {
+                                CarPlaySession.clearConnectionLog()
+                                CarPlaySession.start()
                             }
                         }
-                    }
-                }
-
-                Rectangle {
-                    width: parent.width
-                    radius: 16
-                    color: SystemState.card
-                    border.width: 0
-                    height: wifiInner.height
-
-                    Column {
-                        id: wifiInner
-                        width: parent.width
-                        spacing: 0
-
-                        Rectangle {
-                            width: parent.width
-                            height: 44
-                            color: "transparent"
-                            visible: CarPlaySession.wifiConnected
-                            Row {
-                                anchors.left: parent.left
-                                anchors.leftMargin: 16
-                                anchors.verticalCenter: parent.verticalCenter
-                                spacing: 8
-                                Rectangle {
-                                    width: 7
-                                    height: 7
-                                    radius: 4
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    color: SystemState.success
-                                }
-                                Text {
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    text: "已连接  " + CarPlaySession.wifiSsid
-                                    color: SystemState.success
-                                    font.pixelSize: 14
-                                    font.bold: true
-                                }
-                            }
-                        }
-
-                        Column {
-                            width: parent.width
-                            visible: CarPlaySession.wifiConnected
-                            spacing: 0
-
-                            Rectangle {
-                                width: parent.width - 32
-                                height: 0.5
-                                x: 16
-                                color: SystemState.separator
-                            }
-
-                            Column {
-                                x: 16
-                                width: parent.width - 32
-                                spacing: 10
-                                topPadding: 14
-                                bottomPadding: 16
-
-                                Text {
-                                    text: "Wi‑Fi 密码（发给手机）"
-                                    color: SystemState.secondary
-                                    font.pixelSize: 12
-                                }
-                                TextField {
-                                    width: parent.width
-                                    height: 42
-                                    echoMode: TextInput.Password
-                                    placeholderText: "与手机同一 Wi‑Fi 的密码"
-                                    color: SystemState.ink
-                                    placeholderTextColor: SystemState.secondary
-                                    font.pixelSize: 15
-                                    leftPadding: 12
-                                    rightPadding: 12
-                                    activeFocusOnPress: connectPage.visible
-                                    text: CarPlaySession.wifiPassword
-                                    background: Rectangle {
-                                        color: SystemState.fill
-                                        radius: 10
-                                        border.width: 0
-                                    }
-                                    onTextChanged: CarPlaySession.wifiPassword = text
-                                }
-                            }
-                        }
-
-                        Column {
-                            width: parent.width
-                            visible: !CarPlaySession.wifiConnected
-                            spacing: 0
-
-                            Repeater {
-                                model: CarPlaySession.wifiNetworks
-                                delegate: Rectangle {
-                                    id: wifiRow
-                                    required property var modelData
-                                    required property int index
-                                    width: wifiInner.width
-                                    height: 54
-                                    color: modelData.ssid === root.pendingWifiSsid
-                                           || modelData.ssid === CarPlaySession.wifiSsid
-                                           ? SystemState.selected : "transparent"
-
-                                    Column {
-                                        anchors.left: parent.left
-                                        anchors.leftMargin: 16
-                                        anchors.right: parent.right
-                                        anchors.rightMargin: 56
-                                        anchors.verticalCenter: parent.verticalCenter
-                                        spacing: 2
-                                        Text {
-                                            width: parent.width
-                                            text: wifiRow.modelData.ssid
-                                            color: SystemState.ink
-                                            font.pixelSize: 15
-                                            elide: Text.ElideRight
-                                        }
-                                        Text {
-                                            text: (wifiRow.modelData.secured ? "加密" : "开放")
-                                                  + "  ·  信号 " + wifiRow.modelData.signal
-                                            color: SystemState.secondary
-                                            font.pixelSize: 12
-                                        }
-                                    }
-                                    Rectangle {
-                                        anchors.right: parent.right
-                                        anchors.rightMargin: 18
-                                        anchors.verticalCenter: parent.verticalCenter
-                                        width: 10
-                                        height: 10
-                                        radius: 5
-                                        color: SystemState.tint
-                                        visible: wifiRow.modelData.ssid === root.pendingWifiSsid
-                                    }
-                                    Rectangle {
-                                        anchors.left: parent.left
-                                        anchors.leftMargin: 16
-                                        anchors.right: parent.right
-                                        anchors.bottom: parent.bottom
-                                        height: 0.5
-                                        color: SystemState.separator
-                                        visible: wifiRow.index < CarPlaySession.wifiNetworks.length - 1
-                                                 || root.pendingWifiSsid.length > 0
-                                    }
-                                    MouseArea {
-                                        anchors.fill: parent
-                                        onClicked: {
-                                            root.pendingWifiSsid = wifiRow.modelData.ssid
-                                            root.pendingWifiPass = ""
-                                            CarPlaySession.selectWifi(wifiRow.modelData.ssid)
-                                        }
-                                    }
-                                }
-                            }
-
-                            Item {
-                                width: wifiInner.width
-                                height: 48
-                                visible: CarPlaySession.wifiNetworks.length === 0
-                                Text {
-                                    anchors.centerIn: parent
-                                    text: "暂无网络，点刷新扫描"
-                                    color: SystemState.secondary
-                                    font.pixelSize: 13
-                                }
-                            }
-
-                            Column {
-                                x: 16
-                                width: parent.width - 32
-                                spacing: 10
-                                topPadding: 14
-                                bottomPadding: 16
-                                visible: root.pendingWifiSsid.length > 0
-
-                                Text {
-                                    text: "连接  " + root.pendingWifiSsid
-                                    color: SystemState.ink
-                                    font.pixelSize: 14
-                                    font.bold: true
-                                }
-                                TextField {
-                                    width: parent.width
-                                    height: 42
-                                    echoMode: TextInput.Password
-                                    placeholderText: "开放网络可留空"
-                                    color: SystemState.ink
-                                    placeholderTextColor: SystemState.secondary
-                                    font.pixelSize: 15
-                                    leftPadding: 12
-                                    rightPadding: 12
-                                    activeFocusOnPress: connectPage.visible
-                                    background: Rectangle {
-                                        color: SystemState.fill
-                                        radius: 10
-                                        border.width: 0
-                                    }
-                                    onTextChanged: root.pendingWifiPass = text
-                                }
-                                IosPressable {
-                                    width: parent.width
-                                    height: 42
-                                    onClicked: {
-                                        if (CarPlaySession.connectWifi(root.pendingWifiSsid, root.pendingWifiPass))
-                                            root.pendingWifiSsid = ""
-                                    }
-                                    Rectangle {
-                                        anchors.fill: parent
-                                        radius: 12
-                                        color: SystemState.tint
-                                        Text {
-                                            anchors.centerIn: parent
-                                            text: "连接此网络"
-                                            color: "#FFFFFF"
-                                            font.pixelSize: 15
-                                            font.bold: true
-                                        }
-                                    }
-                                }
-                            }
+                        Timer {
+                            id: armTimer
+                            interval: 800
+                            onTriggered: connectMa.armed = true
                         }
                     }
                 }
             }
 
-            Timer {
-                interval: 0
-                running: true
-                onTriggered: root.tryAutoConnect()
+            Text {
+                width: parent.width
+                visible: (!CarPlaySession.canStart && !CarPlaySession.running) || CarPlaySession.running
+                wrapMode: Text.WordWrap
+                text: CarPlaySession.running
+                      ? "正在连接，可再点「断开」取消"
+                      : !CarPlaySession.identityReady ? "MFi 身份未就绪"
+                      : CarPlaySession.linkMode === 1
+                        ? (CarPlaySession.usbPhoneConnected ? "" : "等待 USB 口接入 iPhone")
+                      : !CarPlaySession.bluetoothConnected ? "等待蓝牙已连接"
+                      : !CarPlaySession.wifiConnected ? "等待 Wi‑Fi 连接"
+                      : ""
+                color: SystemState.warning
+                font.pixelSize: 13
+            }
+
+            Text {
+                text: "连接日志"
+                color: SystemState.secondary
+                font.pixelSize: 13
+                font.bold: true
+            }
+        }
+
+        Rectangle {
+            id: logBox
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.top: topCol.bottom
+            anchors.topMargin: 8
+            anchors.bottom: parent.bottom
+            radius: 14
+            color: SystemState.card
+            clip: true
+
+            Flickable {
+                id: logFlick
+                anchors.fill: parent
+                anchors.margins: 12
+                contentWidth: width
+                contentHeight: logText.implicitHeight
+                clip: true
+                boundsBehavior: Flickable.StopAtBounds
+                flickableDirection: Flickable.VerticalFlick
+
+                Text {
+                    id: logText
+                    width: logFlick.width
+                    text: CarPlaySession.connectionLog.length
+                          ? CarPlaySession.connectionLog
+                          : "等待开始…"
+                    color: SystemState.ink
+                    font.family: "monospace"
+                    font.pixelSize: 12
+                    wrapMode: Text.WrapAnywhere
+                    lineHeight: 1.25
+                }
+            }
+        }
+
+        Timer {
+            interval: 800
+            running: true
+            repeat: false
+            onTriggered: {
+                if (!CarPlaySession.running)
+                    root.showConnectActions = true
+            }
+        }
+
+        Timer {
+            interval: 5000
+            running: !CarPlaySession.running && !CarPlaySession.hasVideo
+            repeat: true
+            onTriggered: {
+                CarPlaySession.refreshBluetooth()
+                CarPlaySession.refreshWifi()
+                CarPlaySession.refreshUsb()
             }
         }
     }

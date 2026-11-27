@@ -30,9 +30,6 @@ Item {
         player.clipName = clips[i].title
         player.seek(0)
         player.playing = true
-        AudioFocus.request("video", AudioFocus.mediaPriority)
-        if (MediaSession.playing)
-            MediaSession.pause()
     }
 
     function playPrev() {
@@ -49,7 +46,6 @@ Item {
 
     function goBack() {
         player.playing = false
-        AudioFocus.release("video")
         page = "library"
     }
 
@@ -73,7 +69,7 @@ Item {
     }
 
     Component.onDestruction: {
-        AudioFocus.release("video")
+        player.playing = false
         if (DlnaRenderer.running)
             DlnaRenderer.stop()
     }
@@ -399,6 +395,7 @@ Item {
             id: player
             anchors.fill: parent
             preview: false
+            audioFocus: AudioFocus
             onEnded: root.playNext()
         }
 
@@ -548,10 +545,6 @@ Item {
                             height: 68
                             onClicked: {
                                 player.playing = !player.playing
-                                if (player.playing)
-                                    AudioFocus.request("video", AudioFocus.mediaPriority)
-                                else
-                                    AudioFocus.release("video")
                                 root.controlsVisible = true
                                 hideTimer.restart()
                             }

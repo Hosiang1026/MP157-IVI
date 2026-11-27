@@ -16,6 +16,7 @@ class AirPlayMirrorSession : public QObject {
     Q_PROPERTY(bool identityReady READ identityReady NOTIFY identityReadyChanged)
     Q_PROPERTY(bool running READ running NOTIFY runningChanged)
     Q_PROPERTY(bool hasVideo READ hasVideo NOTIFY videoFrameChanged)
+    Q_PROPERTY(QImage videoFrame READ videoFrame NOTIFY videoFrameChanged)
     Q_PROPERTY(QString hostIp READ hostIp NOTIFY hostIpChanged)
     Q_PROPERTY(int port READ port NOTIFY runningChanged)
 public:

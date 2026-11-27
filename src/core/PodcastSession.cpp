@@ -1,7 +1,6 @@
 #include "PodcastSession.hpp"
 
 #include "AudioFocus.hpp"
-#include "MediaSession.hpp"
 
 #include <QNetworkReply>
 #include <QNetworkRequest>
@@ -27,10 +26,9 @@ QString textOf(QXmlStreamReader &xml)
 
 } // namespace
 
-PodcastSession::PodcastSession(AudioFocus *audio, MediaSession *media, QObject *parent)
+PodcastSession::PodcastSession(AudioFocus *audio, QObject *parent)
     : QObject(parent)
     , m_audio(audio)
-    , m_media(media)
     , m_status(QStringLiteral("未播放"))
 {
     loadFeeds();
@@ -322,8 +320,6 @@ void PodcastSession::playIndex(int index)
     if (url.isEmpty())
         return;
 
-    if (m_media && m_media->playing())
-        m_media->pause();
     if (m_audio)
         m_audio->request(QStringLiteral("podcast"), m_audio->radioPriority());
 
